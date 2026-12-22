@@ -1,0 +1,25 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Build binaries, signing keys & Python cache
+*.apk
+*.apk.idsig
+*.aab
+*.keystore
+*.jks
+android/build/
+__pycache__/
+*.pyc
+
+
+# Build binaries, signing keys & Python cache
+*.apk
+*.apk.idsig
+*.aab
+*.keystore
+*.jks
+android/build/
+__pycache__/
+*.pyc
+
