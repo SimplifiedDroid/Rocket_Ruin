@@ -1,0 +1,238 @@
+# ROCKET RUIN — Game Design Document
+
+> **Document status:** Active product design baseline (`v1.0.0` live in Testing; Phase 2 planned)  
+> **Last updated:** 2026-12-22  
+> **Primary audience:** Product owner, game designer, Godot developer, AI coding agents
+
+---
+
+## 1. Product Overview
+
+| Item | Direction |
+| :--- | :--- |
+| Title | **Rocket Ruin** |
+| Tagline | **Puzzle Escape — Clear the path. Launch the ruins.** |
+| Package ID | `com.aryabytes.rocketruin` *(locked on Google Play)* |
+| Genre | Directional grid-escape logic puzzle |
+| Primary Platform | Android (`arm64-v8a`) |
+| Primary Orientation | Portrait |
+| Engine & Language | Godot 4.8 — strictly typed GDScript 2.0 |
+| Art Direction | Stylized 2D/2.5D ancient stone ruins with glowing rune grids and vibrant, high-contrast pieces |
+| Difficulty Philosophy | Relaxing, readable, progressively challenging |
+| Monetization Direction | 100% free & offline in `v1.x`; optional hybrid (rewarded ads / premium) deferred until approved |
+
+### One-Sentence Pitch
+Rocket Ruin is a crisp, relaxing portrait puzzle game where players untangle crowded ancient-ruin grids by tapping directional pieces in the right order so each one can launch cleanly off the board.
+
+### Product Promise
+1. **Readable deduction:** Spotting an unobstructed escape ray and sequencing dependencies cleanly across the grid.
+2. **Tactile launch feel:** Every valid tap triggers an immediate, fluid path-following launch with crisp haptic and audio feedback.
+
+---
+
+## 2. Design Pillars
+
+### 2.1 Unambiguous Cause and Effect
+Every piece communicates its exact head position and cardinal direction at a glance. Players never have to guess why a tap succeeded or bumped.
+
+### 2.2 Deterministic Solvability
+Every shipped level in `data/levels/` is generated via reverse placement and verified by an offline solver before release. Deadlocked or impossible starting boards are never shipped.
+
+### 2.3 Relaxed Experimentation
+There is no countdown timer, no energy gate, and no forced ad lockout. The 3-heart system rewards thoughtful taps rather than blind spamming, while hitting 0 hearts provides an instant, free **Retry**.
+
+### 2.4 Tactile Mobile Responsiveness
+Valid taps can be chained rapidly without sluggish lockouts, while blocked taps give brief, unmistakable red bump + haptic feedback.
+
+### 2.5 Mobile-First Clarity
+Designed for one-handed portrait Android play across tall (`20:9`–`21:9`), standard, and tablet aspect ratios, respecting notches, camera cutouts, and gesture navigation bars.
+
+---
+
+## 3. Core Screen Composition
+
+### 3.1 Portrait Gameplay Layout
+- **Top HUD Bar:** Level indicator (`Level N`), 3 heart indicators, and (Phase 2.4+) **Level Select** and **Settings** triggers—dynamically inset below `DisplayServer.get_display_safe_area()`.
+- **Center Board Area (`BoardRoot`):** Centered square `N × N` grid scaled dynamically to available width/height so `5×5` through `9×9` boards never clip or overlap the HUD.
+- **Bottom Action Bar (Sub-Phase 2.2+):** Compact, thumb-friendly **Restart** and **Hint** buttons positioned cleanly above Android bottom gesture insets.
+- **Modal Overlays:** Styled `ResultPopup` (Level Cleared / Out of Hearts / All Levels Cleared), Android Back Quit/Pause confirmation (Sub-Phase 2.1), Settings modal, and Level Select grid (Sub-Phase 2.4).
+
+### 3.2 Shared HUD Rules
+Keep the HUD uncluttered and scannable:
+- Always visible: current level number and remaining hearts.
+- Never place interactive controls on top of active grid cells.
+- All touch buttons must meet comfortable mobile hit-target sizes (`>= 48dp` equivalent).
+
+---
+
+## 4. Core Gameplay Loop
+
+1. The game loads the player's current level (`SaveManager` in Sub-Phase 2.1+; Level 1 in `v1.0.0`) from `data/levels/level_%03d.json`.
+2. The player studies the `N × N` grid and identifies a piece whose forward path to the board edge is unobstructed.
+3. The player taps a piece on the board.
+4. `BoardState` checks every cell along the straight ray from `head + direction` to the board boundary.
+5. **If blocked:** The piece stays in place, flashes red (`ERROR_COLOR`), plays a short bump-out/bump-back tween, triggers heavier haptic feedback (`45 ms`), plays a soft thud SFX (Sub-Phase 2.3), and deducts 1 heart.
+   - If hearts reach `0`, board input locks and the **Out of Hearts** popup offers an instant **Retry**.
+6. **If clear:** `BoardState` removes the piece immediately, `BoardView` animates the piece sliding smoothly along its cell track off the board, triggers light haptic feedback (`15 ms`), and plays a pitch-ramping escape SFX (Sub-Phase 2.3).
+   - Because occupancy updates immediately, fast players can chain taps on newly freed pieces without waiting for off-screen travel to finish.
+7. When all pieces are cleared (`BoardState.is_cleared()`), progress and best hearts are saved (`SaveManager`), board input locks briefly for the clear beat, and the **Level Cleared** popup advances the player to the next level.
+
+---
+
+## 5. Directional Escape Rules
+
+### 5.1 Piece Definition
+Each piece (`ArrowData`) defines:
+- `id`: Unique integer ID within the level.
+- `dir`: Cardinal escape vector (`[1,0]`, `[-1,0]`, `[0,1]`, or `[0,-1]`).
+- `cells`: Ordered list of 2 or more orthogonally adjacent grid coordinates (`[[x, y], ...]`) from tail to head, where `cells[-1]` is the head.
+
+### 5.2 Escape Eligibility
+A piece can escape if and only if every grid cell starting at `head + dir` and stepping by `dir` until leaving `[0, width) × [0, height)` is empty in `BoardState`.
+
+### 5.3 Blocked Attempt
+- Does not remove the piece or alter board occupancy.
+- Ignores repeated taps on the same piece while its bump animation is active (`is_busy == true`).
+- Deducts 1 heart; reaching `0` hearts triggers **Out of Hearts** with instant free **Retry**.
+
+### 5.4 Multi-Touch & Tap Forgiveness
+- Exact cell taps always match the occupying piece first.
+- Near-miss taps fall back to nearest-segment distance within `TAP_TOLERANCE_CELLS` (`0.45`, tuned in Sub-Phase 2.2 for `8×8`/`9×9` grids).
+- Simultaneous multi-finger touches are guarded so accidental palm/second-finger taps cannot double-trigger blocked penalties.
+
+---
+
+## 6. Hearts, Hints, Restart & Settings
+
+### Hearts & "Perfect Clear" Mastery
+- Every level starts with `3` hearts (configurable per level JSON).
+- Clearing a level with all `3` hearts intact earns a **Perfect (3-Heart)** badge recorded in `SaveManager` and displayed in Level Select (Sub-Phase 2.4).
+- Losing all 3 hearts triggers a zero-wait **Retry**—never an ad gate or cooldown timer.
+
+### Hint (Sub-Phase 2.2)
+- Queries `BoardState.get_hint_arrow_id()` for a guaranteed-escapable piece.
+- Highlights that piece with a clear, non-destructive pulsing glow (`ArrowView`) until tapped or dismissed.
+- Hints do **not** deduct hearts and do **not** penalize progression.
+
+### Restart (Sub-Phase 2.2)
+- Immediately reloads the current level cleanly with full hearts and fresh board state, cancelling any active animations safely.
+
+### Settings (Sub-Phase 2.1 / 2.4)
+- **Sound** toggle (persisted).
+- **Haptics** toggle (persisted).
+- **Reduced Motion** toggle (reduces particle/bump intensity, persisted).
+- **Reset Progress** with explicit two-step confirmation.
+
+---
+
+## 7. Level Structure & Progression
+
+### 7.1 Data-Driven JSON Levels
+All levels live in `data/levels/level_%03d.json`, generated offline by `tools/generate_levels.py` using deterministic seeds and verified via `verify_solvable()`.
+
+### 7.2 Current Content (`v1.0.0` — 20 Levels)
+| Levels | Grid Size | Max Piece Length | Purpose |
+| :--- | :--- | :--- | :--- |
+| 001 – 003 | `5×5` | 3 | Onboarding & immediate pattern recognition |
+| 004 – 008 | `6×6` | 4 | Introducing interlocking paths |
+| 009 – 014 | `7×7` | 5 | Multi-step dependency chains |
+| 015 – 020 | `8×8` | 6 | Dense boards & careful sequencing |
+
+### 7.3 Target Content (Sub-Phase 2.4 — 100 Levels)
+| Tier | Levels | Grid Size | Max Piece Length | Difficulty Focus |
+| :--- | :--- | :--- | :--- | :--- |
+| Tier 1 — Ruins Gate | 001 – 010 | `5×5` | 3 | Clean onboarding, 3–5 open starts |
+| Tier 2 — Stone Courtyard | 011 – 030 | `6×6` | 4 | Layered blocking & turns |
+| Tier 3 — Sunken Vault | 031 – 060 | `7×7` | 5 | Tighter `open_at_start` (2–4), chain unlocks |
+| Tier 4 — Sky Spire | 061 – 085 | `8×8` | 6 | Dense grids with long winding pieces |
+| Tier 5 — Ancient Core | 086 – 100 | `9×9` | 6–7 | Expert sequencing (1–3 open starts) |
+
+---
+
+## 8. Future Modes & Post-`v1.1.0` Ideas
+Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Play:
+- **Daily Challenge:** One deterministic seeded puzzle per calendar day.
+- **Zen Mode:** Optional heartless infinite-experimentation toggle.
+- **Special Tiles:** Fixed stone blockers, locked gates, or directional switches.
+- **Cosmetic Themes:** Unlockable ruin palettes and piece styles.
+- **Cloud Saves / Leaderboards:** Optional Firebase or Play Games Services integration.
+
+---
+
+## 9. Visual & Audio Direction
+
+### 9.1 Art Direction Evolution
+- **`v1.0.0` (Current Base Build):** Minimalist vector lines (`Line2D` + `Polygon2D` heads) on a clean backdrop, paired with finished Rocket Ruin launcher icons (`icon_512.png`), feature graphic, and `#0D192B` boot splash.
+- **`v1.0.2` (Sub-Phase 2.3 Theme Pass):** Brings in-game visuals into full cohesion with the Rocket Ruin brand—dark night-slate background (`#0D192B`), ancient stone board surface (`#1B2B44`), glowing cyan rune grid dots (`#42DFFF`), high-contrast piece palette, vector/drawn hearts replacing system-font `♥` glyphs, rounded `StyleBoxFlat` popup cards, and subtle `CPUParticles2D` launch sparks.
+
+### 9.2 Target Design Tokens (Sub-Phase 2.3+)
+| Token | Hex | Usage |
+| :--- | :--- | :--- |
+| Deep Night Sky | `#0D192B` | Boot splash & outer backdrop |
+| Ruin Panel Surface | `#16243A` | Top/bottom bars, popup cards, Settings modal |
+| Board Surface | `#1B2B44` | Rounded board backing container |
+| Rune Glow Cyan | `#42DFFF` | Grid rune dots, hint pulse, accent highlights |
+| Piece Palette | `#2B9E98`, `#E0713C`, `#F2B84B`, `#8E74C9`, `#4CAF6E` | High-contrast playable pieces |
+| Error / Blocked | `#E55353` | Blocked bump flash & heart loss highlight |
+| Primary Text | `#F3F6FC` | HUD labels, titles, buttons |
+
+### 9.3 Audio & Haptics
+- **Escape Whoosh/Pop:** Soft tonal pop whose pitch steps up cleanly on consecutive successful clears (streak feel), resetting on blocked tap or idle pause.
+- **Blocked Thud:** Short, muted low-end tap—informative, never jarring.
+- **Level Clear Chime:** Brief, warm ascending chord.
+- **UI Click:** Crisp tactile tick for Restart, Hint, and modal buttons.
+- **Haptics:** `15 ms` escape tap, `45 ms` blocked bump (respects Haptics toggle).
+
+---
+
+## 10. Monetization & Privacy Direction
+- **`v1.0.x` – `v1.1.0`:** 100% free, offline, zero ads, zero user data collected or shared.
+- **Future Optional Hybrid Model (Approval Required):** Free core levels; optional rewarded ads for extra cosmetics/challenges or a one-time supporter upgrade.
+- **Non-Negotiable Rules:** Never interrupt active puzzles with ads, never force interstitials after every level, and never add any ad/analytics/billing SDK without explicit approval and a matching Google Play Data Safety + Privacy Policy update.
+
+---
+
+## 11. Accessibility & Usability
+- Piece direction is always conveyed by geometry (pointed head + track path), never by color alone.
+- Piece palette colors maintain strong luminance contrast against the board surface.
+- Sound, Haptics, and Reduced Motion toggles are user-controlled and persisted.
+- Hearts use consistent custom-drawn/vector graphics rather than OEM-dependent Unicode symbols.
+- Touch targets and safe-area margins adapt dynamically across Android devices.
+
+---
+
+## 12. Phase 2 Acceptance Criteria (`v1.1.0` Production Release)
+1. Player progress, highest unlocked level, best hearts, and settings persist reliably across app restarts via `user://save.cfg`.
+2. HUD and bottom controls clear camera cutouts, notches, and gesture navigation bars on physical Android phones.
+3. Android Back button opens a clean Quit/Overlay dismissal flow rather than force-closing mid-level.
+4. Hint always highlights a valid escapable piece; Restart cleanly resets the level.
+5. Multi-touch taps never double-deduct hearts or corrupt board state.
+6. Audio SFX (with streak pitch ramping), vector hearts, styled popup cards, and the Rocket Ruin visual theme run at a stable 60 FPS on Android.
+7. All 100 JSON levels pass `verify_solvable()` and are navigable via Level Select.
+8. Zero GDScript parse errors, zero Pre-launch report crashes on Google Play Console, and clean Git repository hygiene.
+
+---
+
+## 13. Out of Scope for Phase 2
+- Online accounts, leaderboards, or multiplayer.
+- Ad networks, in-app purchases, or cosmetic shops.
+- 3D physics engines or landscape split-screen modes.
+- Runtime procedural level generation inside GDScript (generation remains offline in `tools/generate_levels.py`).
+
+---
+
+## 14. Open Questions to Validate During Playtesting
+1. Should **Undo** be added alongside Restart, or does instant 3-heart Retry keep the loop cleaner?
+2. Should `tools/generate_levels.py` cap `open_at_start` strictly (`<= 3`) on Levels 50–100 for deeper sequencing challenge?
+3. Should Firebase Crashlytics/Analytics be deferred until *after* Production Access is approved (to keep Data Safety friction at zero during review)?
+4. Should `armeabi-v7a` be enabled alongside `arm64-v8a` for older 32-bit Android phones, or stay `arm64-v8a`-only to keep bundle size lean?
+
+---
+
+## 15. Source-of-Truth Rule
+- `AGENTS.md` defines AI agent rules, guardrails, and workflow.
+- `docs/GAME_DESIGN.md` defines player experience, mechanics, and progression.
+- `docs/TECHNICAL_ARCHITECTURE.md` defines code boundaries, scenes, data schemas, and verification.
+- `docs/DECISIONS.md` records accepted decisions, rationale, and open items.
+
+If code and this document diverge, do not silently change a product rule—flag the conflict, follow the latest explicit user instruction, and update the affected docs together.
