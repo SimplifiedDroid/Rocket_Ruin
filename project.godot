@@ -13,7 +13,9 @@ config_version=5
 config/name="ArrowEscape"
 run/main_scene="uid://tailis5irx6p"
 config/features=PackedStringArray("4.8", "GL Compatibility")
-config/icon="res://icon.svg"
+boot_splash/bg_color=Color(0.050980393, 0.09803922, 0.16862746, 1)
+boot_splash/image="uid://0516sb2u74ap"
+config/icon="uid://0516sb2u74ap"
 
 [debug]
 
