@@ -1,7 +1,7 @@
 # ROCKET RUIN — Architecture and Product Decision Log
 
-> **Document status:** Baseline decision register  
-> **Last updated:** 2026-12-22  
+> **Document status:** Baseline decision register (`v1.0.0` + Sub-Phase 2.1 implemented)  
+> **Last updated:** 2026-12-23  
 > **Purpose:** Preserve important product and technical decisions so future prompts, AI agents, and releases remain aligned.
 
 ---
@@ -162,8 +162,8 @@ Eliminates visual disconnect between the Play Store listing/splash screen and th
 
 ## ADR-009 — `ConfigFile` (`user://save.cfg`) for Local Progression Persistence
 
-**Status:** Accepted; implementation scheduled for Sub-Phase 2.1  
-**Date:** 2026-12-22
+**Status:** Accepted; implemented in Sub-Phase 2.1  
+**Date:** 2026-12-22 *(updated 2026-12-23)*
 
 ### Decision
 Persist `current_level`, `highest_unlocked_level`, `best_hearts`, and settings (`sound_enabled`, `haptics_enabled`, `reduced_motion`) via `SaveManager` using Godot's `ConfigFile` at `user://save.cfg`.
@@ -179,8 +179,8 @@ Persist `current_level`, `highest_unlocked_level`, `best_hearts`, and settings (
 
 ## ADR-010 — Dynamic Safe-Area Padding & Android Back Lifecycle
 
-**Status:** Accepted; implementation scheduled for Sub-Phase 2.1  
-**Date:** 2026-12-22
+**Status:** Accepted; implemented in Sub-Phase 2.1 (pending validation on physical Android hardware)  
+**Date:** 2026-12-22 *(updated 2026-12-23)*
 
 ### Decision
 Use `DisplayServer.get_display_safe_area()` to dynamically inset HUD and bottom action bars on Android devices, and intercept `NOTIFICATION_WM_GO_BACK_REQUEST` in `GameController` to dismiss overlays or prompt before quitting.

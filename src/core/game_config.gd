@@ -18,6 +18,9 @@ const ERROR_COLOR: Color = Color("#D94A4A")
 const BOARD_MARGIN_X: float = 72.0
 const BOARD_TOP_INSET: float = 150.0
 const BOARD_BOTTOM_INSET: float = 90.0
+const SAFE_AREA_HUD_GAP: float = 16.0
+const BOARD_HUD_GAP: float = 28.0
+const BOARD_BOTTOM_SAFE_GAP: float = 32.0
 
 const LINE_WIDTH_RATIO: float = 0.22
 const DOT_RADIUS_RATIO: float = 0.045
@@ -42,4 +45,7 @@ const TEXT_OUT_OF_HEARTS: String = "Out of Hearts"
 const TEXT_BTN_NEXT: String = "Next Level"
 const TEXT_BTN_RETRY: String = "Retry"
 const TEXT_BTN_REPLAY: String = "Replay Level 1"
+const TEXT_QUIT_PROMPT: String = "Exit Rocket Ruin?"
+const TEXT_BTN_CANCEL: String = "Cancel"
+const TEXT_BTN_EXIT: String = "Exit"
 const HEART_GLYPH: String = "♥"

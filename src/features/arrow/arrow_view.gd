@@ -35,6 +35,16 @@ func setup(
 	_apply_offset(0.0)
 
 
+func update_cell_size(p_cell_size: float) -> void:
+	if is_escaping or _line == null or _head == null:
+		return
+	cell_size = p_cell_size
+	_line.width = cell_size * GameConfig.LINE_WIDTH_RATIO
+	_head.polygon = _build_head_polygon()
+	if not is_busy:
+		_apply_offset(0.0)
+
+
 func play_escape(max_travel: float) -> void:
 	is_escaping = true
 	is_busy = true
@@ -96,12 +106,16 @@ func _build_visuals() -> void:
 
 	_head = Polygon2D.new()
 	_head.color = _base_color
-	_head.polygon = PackedVector2Array([
+	_head.polygon = _build_head_polygon()
+	add_child(_head)
+
+
+func _build_head_polygon() -> PackedVector2Array:
+	return PackedVector2Array([
 		Vector2(cell_size * 0.34, 0.0),
 		Vector2(-cell_size * 0.20, -cell_size * 0.26),
 		Vector2(-cell_size * 0.20, cell_size * 0.26),
 	])
-	add_child(_head)
 
 
 func _sample_grid(distance: float) -> Vector2:

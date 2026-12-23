@@ -7,6 +7,9 @@ var _grid_w: int = 0
 var _grid_h: int = 0
 var _cell_size: float = 80.0
 var _input_enabled: bool = false
+var _top_inset: float = GameConfig.BOARD_TOP_INSET
+var _bottom_inset: float = GameConfig.BOARD_BOTTOM_INSET
+var _horizontal_inset: float = GameConfig.BOARD_MARGIN_X
 var _dots_layer: Node2D = null
 var _arrow_views: Dictionary[int, ArrowView] = {}
 
@@ -46,6 +49,63 @@ func set_input_enabled(enabled: bool) -> void:
 	_input_enabled = enabled
 
 
+func set_safe_insets(
+	top_inset: float,
+	bottom_inset: float,
+	horizontal_inset: float = GameConfig.BOARD_MARGIN_X
+) -> void:
+	_top_inset = maxf(0.0, top_inset)
+	_bottom_inset = maxf(0.0, bottom_inset)
+	_horizontal_inset = maxf(0.0, horizontal_inset)
+
+
+static func compute_safe_insets(
+	safe_area: Rect2i,
+	window_rect: Rect2i,
+	viewport_size: Vector2,
+	is_mobile: bool
+) -> Vector4:
+	if (
+		viewport_size.x <= 0.0
+		or viewport_size.y <= 0.0
+		or window_rect.size.x <= 0
+		or window_rect.size.y <= 0
+		or safe_area.size.x <= 0
+		or safe_area.size.y <= 0
+	):
+		return Vector4.ZERO
+
+	# On desktop, DisplayServer.get_display_safe_area() can return the monitor's
+	# usable area (larger than the preview window); fall back to zero insets unless
+	# running on mobile or the safe area is explicitly inside the window bounds.
+	if not is_mobile and not window_rect.encloses(safe_area):
+		return Vector4.ZERO
+
+	var clipped: Rect2i = window_rect.intersection(safe_area)
+	if clipped.size.x <= 0 or clipped.size.y <= 0:
+		return Vector4.ZERO
+
+	var scale_x: float = viewport_size.x / float(window_rect.size.x)
+	var scale_y: float = viewport_size.y / float(window_rect.size.y)
+
+	var left_vp: float = float(maxi(0, clipped.position.x - window_rect.position.x)) * scale_x
+	var top_vp: float = float(maxi(0, clipped.position.y - window_rect.position.y)) * scale_y
+	var right_vp: float = float(maxi(0, window_rect.end.x - clipped.end.x)) * scale_x
+	var bottom_vp: float = float(maxi(0, window_rect.end.y - clipped.end.y)) * scale_y
+	return Vector4(left_vp, top_vp, right_vp, bottom_vp)
+
+
+func update_layout(viewport_size: Vector2) -> void:
+	if _grid_w <= 0 or _grid_h <= 0:
+		return
+	_layout(viewport_size)
+	for arrow_id: int in _arrow_views:
+		var view: ArrowView = _arrow_views[arrow_id]
+		if is_instance_valid(view):
+			view.update_cell_size(_cell_size)
+	_dots_layer.queue_redraw()
+
+
 func is_arrow_busy(arrow_id: int) -> bool:
 	if not _arrow_views.has(arrow_id):
 		return true
@@ -80,12 +140,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _layout(viewport_size: Vector2) -> void:
-	var usable_w: float = viewport_size.x - GameConfig.BOARD_MARGIN_X
-	var usable_h: float = viewport_size.y - (GameConfig.BOARD_TOP_INSET + GameConfig.BOARD_BOTTOM_INSET)
-	_cell_size = floorf(minf(usable_w / float(_grid_w), usable_h / float(_grid_h)))
+	if _grid_w <= 0 or _grid_h <= 0:
+		return
+	var usable_w: float = maxf(1.0, viewport_size.x - _horizontal_inset)
+	var usable_h: float = maxf(1.0, viewport_size.y - (_top_inset + _bottom_inset))
+	_cell_size = maxf(1.0, floorf(minf(usable_w / float(_grid_w), usable_h / float(_grid_h))))
 	position = Vector2(
 		(viewport_size.x - float(_grid_w) * _cell_size) * 0.5,
-		GameConfig.BOARD_TOP_INSET + (usable_h - float(_grid_h) * _cell_size) * 0.5
+		_top_inset + (usable_h - float(_grid_h) * _cell_size) * 0.5
 	)
 
 
