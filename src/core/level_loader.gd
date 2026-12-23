@@ -6,6 +6,13 @@ static func level_exists(level_number: int) -> bool:
 	return FileAccess.file_exists(GameConfig.LEVEL_PATH_TEMPLATE % level_number)
 
 
+static func get_max_level() -> int:
+	var level_num: int = 1
+	while level_exists(level_num):
+		level_num += 1
+	return level_num - 1
+
+
 static func load_level(level_number: int) -> LevelData:
 	var path: String = GameConfig.LEVEL_PATH_TEMPLATE % level_number
 	if not FileAccess.file_exists(path):

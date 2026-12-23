@@ -1,7 +1,7 @@
 # ROCKET RUIN — Technical Architecture
 
-> **Document status:** Active architecture reference (`v1.0.0` implemented; Phase 2 extensions clearly marked)  
-> **Last updated:** 2026-12-22  
+> **Document status:** Active architecture reference (`v1.0.0` + Sub-Phase 2.1 implemented; Sub-Phases 2.2–2.5 planned)  
+> **Last updated:** 2026-12-23  
 > **Primary audience:** Godot developers and AI coding agents
 
 ---
@@ -76,7 +76,7 @@ Main (Node2D — script: game_controller.gd)
 ├── Background (ColorRect / CanvasLayer)
 ├── BoardRoot (%BoardRoot, Node2D — script: board_view.gd)
 └── UI (CanvasLayer)
-    ├── TopBar (HUD Container — offset dynamically by DisplayServer safe area in Phase 2.1)
+    ├── TopBar (%TopBar — offset dynamically by DisplayServer safe area)
     │   ├── %LevelLabel (Label)
     │   ├── %HeartsLabel (Label -> replaced by vector HeartsContainer in Phase 2.3)
     │   └── [Phase 2.4] LevelSelectButton, SettingsButton
@@ -86,7 +86,12 @@ Main (Node2D — script: game_controller.gd)
     ├── %ResultPopup (ColorRect -> styled PanelContainer card in Phase 2.3)
     │   ├── %StatusLabel (Label)
     │   └── %ActionButton (Button)
-    ├── [Phase 2.1] %QuitPopup (Android Back confirmation overlay)
+    ├── %QuitPopup (ColorRect — Android Back exit confirmation overlay)
+    │   └── Panel (VBoxContainer)
+    │       ├── %QuitLabel (Label)
+    │       └── Buttons (HBoxContainer)
+    │           ├── %QuitCancelButton (Button)
+    │           └── %QuitConfirmButton (Button)
     └── [Phase 2.4] LevelSelectOverlay / SettingsOverlay
 ```
 
@@ -253,9 +258,9 @@ E:\Projects\ArrowEscape\arrow-escape\
 
 ## 12. Input, Safe Area & Responsive Layout
 
-- **Dynamic Board Sizing:** `BoardView._layout(viewport_size)` computes `_cell_size = floorf(minf(usable_w / _grid_w, usable_h / _grid_h))` and centers the grid inside the safe playable rectangle.
-- **Safe-Area Insets (Sub-Phase 2.1):** `GameController` converts `DisplayServer.get_display_safe_area()` from window pixels to viewport coordinates on startup and `get_viewport().size_changed`, adjusting `TopBar`, `BottomBar`, and `BoardView` vertical insets so notches and Android 15/16 edge-to-edge system bars never overlap controls.
-- **Android Back Navigation (Sub-Phase 2.1):** `GameController._notification(what)` catches `NOTIFICATION_WM_GO_BACK_REQUEST` (`get_tree().set_auto_accept_quit(false)`) to close open overlays first, or open a Quit confirmation dialog while in `READY`.
+- **Dynamic Board Sizing:** `BoardView._layout(viewport_size)` computes `_cell_size = maxf(1.0, floorf(minf(usable_w / _grid_w, usable_h / _grid_h)))` and centers the grid inside the safe playable rectangle; `BoardView.update_layout(viewport_size)` rescales active `ArrowView` pieces (`ArrowView.update_cell_size`) when the viewport changes.
+- **Safe-Area Insets (Sub-Phase 2.1):** `GameController` converts `DisplayServer.get_display_safe_area()` via `BoardView.compute_safe_insets(safe_area, window_rect, viewport_size, is_mobile)` on startup and `get_viewport().size_changed`, falling back cleanly to `0.0` on desktop when `safe_area` reports monitor usable bounds larger than the preview window, and updating `%TopBar` offsets and `BoardView` insets (`set_safe_insets`) so notches and Android 15/16 edge-to-edge system bars never overlap controls.
+- **Android Back Navigation (Sub-Phase 2.1):** `GameController` disables auto-quit (`get_tree().set_auto_accept_quit(false)`) and handles `NOTIFICATION_WM_GO_BACK_REQUEST` in `_notification(what)` to dismiss `%QuitPopup` back to `READY` or open `%QuitPopup` (`OVERLAY_OPEN`) while in `READY`, ignoring Back during `LEVEL_CLEARED` / `GAME_OVER` transitions; `NOTIFICATION_WM_CLOSE_REQUEST` calls `get_tree().quit()` so desktop window close stays functional.
 
 ---
 
@@ -280,6 +285,8 @@ reduced_motion=false
 
 - Missing keys fall back cleanly to defaults.
 - Corrupt or unreadable files recover gracefully to defaults without crashing startup.
+- Supports an optional injectable file path (`_init(p_save_path)` / `load_save(p_path)`) so automated tests use an isolated temporary path (`user://test_save_2_1.cfg`) without touching player data.
+- `GameController` resumes `SaveManager.current_level` on startup (clamping safely against `LevelLoader.get_max_level()`), persists clears immediately before the `LEVEL_CLEAR_DELAY` timer, and gates `Input.vibrate_handheld(...)` on `SaveManager.haptics_enabled`.
 
 ---
 
@@ -305,9 +312,10 @@ reduced_motion=false
 ### Automated Verification
 1. **Static Parse Check:** `godot --headless --quit --check-only`
 2. **Headless Unit/Regression Runner (`tools/run_tests.gd`, Sub-Phase 2.1+):**
-   - `BoardState`: clear ray in all 4 directions, blocked ray, removal clears occupancy, `is_cleared()`, `get_hint_arrow_id()`.
+   - `BoardState`: clear ray in all 4 directions, blocked ray, removal clears occupancy, `is_cleared()`, `get_hint_arrow_id()` (Sub-Phase 2.2).
    - `LevelLoader`: loads every `data/levels/level_%03d.json`, validates bounds, unique IDs, and solvability via `BoardState` simulation.
-   - `SaveManager`: save/load round-trip to a temporary path (`user://test_save.cfg`), defaults on missing file, cleanup afterward.
+   - `SaveManager`: save/load round-trip to a temporary path (`user://test_save_2_1.cfg`), `record_level_clear()` max `best_hearts`, defaults on missing/corrupt file, `reset_progress()`, cleanup afterward.
+   - `BoardView`: `compute_safe_insets()` desktop fallback and mobile cutout/gesture-bar viewport scaling.
 3. **Python Level Generator Check:** `python .\tools\generate_levels.py` (when levels change) — 100% pass on `verify_solvable()`.
 4. **Git Hygiene Check:** `git status` and `git diff --stat` confirm zero leaked binaries or credentials.
 
