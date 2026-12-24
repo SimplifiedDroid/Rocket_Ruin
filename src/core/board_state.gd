@@ -43,6 +43,19 @@ func is_cleared() -> bool:
 	return _arrows.is_empty()
 
 
+func get_hint_arrow_id() -> int:
+	if _arrows.is_empty():
+		return EMPTY_CELL
+
+	var ids: Array[int] = []
+	ids.assign(_arrows.keys())
+	ids.sort()
+	for arrow_id: int in ids:
+		if can_arrow_escape(arrow_id):
+			return arrow_id
+	return EMPTY_CELL
+
+
 func can_arrow_escape(arrow_id: int) -> bool:
 	if not _arrows.has(arrow_id):
 		return false

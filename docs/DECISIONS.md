@@ -1,6 +1,6 @@
 # ROCKET RUIN — Architecture and Product Decision Log
 
-> **Document status:** Baseline decision register (`v1.0.0` + Sub-Phase 2.1 implemented)  
+> **Document status:** Baseline decision register (`v1.0.0` + Sub-Phases 2.1–2.3 implemented)  
 > **Last updated:** 2026-12-23  
 > **Purpose:** Preserve important product and technical decisions so future prompts, AI agents, and releases remain aligned.
 
@@ -146,8 +146,8 @@ JSON is already working in `v1.0.0`, is trivial to generate/verify in Python, di
 
 ## ADR-008 — Rocket Ruin Visual Theme Alignment (Sub-Phase 2.3)
 
-**Status:** Accepted direction; implementation scheduled for Sub-Phase 2.3  
-**Date:** 2026-12-22
+**Status:** Accepted; implemented in Sub-Phase 2.3  
+**Date:** 2026-12-22 *(updated 2026-12-23)*
 
 ### Decision
 Align the in-game visuals with the finished Rocket Ruin launcher icon and `#0D192B` boot splash: dark night-slate backdrop (`#0D192B`), stone board surface (`#1B2B44`), cyan rune accents (`#42DFFF`), high-contrast piece palette, vector/drawn hearts (replacing OEM-inconsistent `♥` glyphs), rounded `StyleBoxFlat` popup cards, and subtle `CPUParticles2D` escape sparks.
@@ -195,8 +195,8 @@ Modern Android 15/16 devices enforce edge-to-edge system bars and camera cutouts
 
 ## ADR-011 — Deterministic Non-Punishing Hint System
 
-**Status:** Accepted; implementation scheduled for Sub-Phase 2.2  
-**Date:** 2026-12-22
+**Status:** Accepted; implemented in Sub-Phase 2.2  
+**Date:** 2026-12-22 *(updated 2026-12-23)*
 
 ### Decision
 Add `BoardState.get_hint_arrow_id()` to select a guaranteed-escapable piece and pulse it visually on `ArrowView`. Using a hint does not deduct hearts.

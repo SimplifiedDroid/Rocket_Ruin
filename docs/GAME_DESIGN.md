@@ -1,7 +1,7 @@
 # ROCKET RUIN — Game Design Document
 
-> **Document status:** Active product design baseline (`v1.0.0` live in Testing; Phase 2 planned)  
-> **Last updated:** 2026-12-22  
+> **Document status:** Active product design baseline (`v1.0.0` + Sub-Phases 2.1–2.3 implemented; Sub-Phases 2.4–2.5 planned)  
+> **Last updated:** 2026-12-23  
 > **Primary audience:** Product owner, game designer, Godot developer, AI coding agents
 
 ---
@@ -97,7 +97,7 @@ A piece can escape if and only if every grid cell starting at `head + dir` and s
 
 ### 5.4 Multi-Touch & Tap Forgiveness
 - Exact cell taps always match the occupying piece first.
-- Near-miss taps fall back to nearest-segment distance within `TAP_TOLERANCE_CELLS` (`0.45`, tuned in Sub-Phase 2.2 for `8×8`/`9×9` grids).
+- Near-miss taps fall back to nearest-segment distance within `TAP_TOLERANCE_CELLS` (`0.65`, tuned in Sub-Phase 2.2 for `8×8`/`9×9` grids—providing a `0.15`-cell forgiveness margin beyond exact cell edges without intruding on empty-cell centers).
 - Simultaneous multi-finger touches are guarded so accidental palm/second-finger taps cannot double-trigger blocked penalties.
 
 ---
@@ -162,8 +162,8 @@ Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Pl
 ## 9. Visual & Audio Direction
 
 ### 9.1 Art Direction Evolution
-- **`v1.0.0` (Current Base Build):** Minimalist vector lines (`Line2D` + `Polygon2D` heads) on a clean backdrop, paired with finished Rocket Ruin launcher icons (`icon_512.png`), feature graphic, and `#0D192B` boot splash.
-- **`v1.0.2` (Sub-Phase 2.3 Theme Pass):** Brings in-game visuals into full cohesion with the Rocket Ruin brand—dark night-slate background (`#0D192B`), ancient stone board surface (`#1B2B44`), glowing cyan rune grid dots (`#42DFFF`), high-contrast piece palette, vector/drawn hearts replacing system-font `♥` glyphs, rounded `StyleBoxFlat` popup cards, and subtle `CPUParticles2D` launch sparks.
+- **`v1.0.0` (Base Build):** Minimalist vector lines (`Line2D` + `Polygon2D` heads) on a clean backdrop, paired with finished Rocket Ruin launcher icons (`icon_512.png`), feature graphic, and `#0D192B` boot splash.
+- **`v1.0.2` (Sub-Phase 2.3 Theme Pass — Implemented):** Full cohesion with the Rocket Ruin brand—dark night-slate background (`#0D192B`), rounded ancient-stone board surface (`#1B2B44` with `#2B4060` border), glowing cyan rune grid dots (`#42DFFF`), high-contrast piece palette (`#2B9E98`, `#E0713C`, `#F2B84B`, `#8E74C9`, `#4CAF6E`), custom `_draw()` vector `HeartsView` replacing system-font `♥` glyphs, rounded `StyleBoxFlat` popup cards (`#16243A`) and 5-state styled buttons (`UIStyles`), and lightweight `CPUParticles2D` launch sparks (`12` particles, `0.35 s` lifetime, skipped under `reduced_motion`).
 
 ### 9.2 Target Design Tokens (Sub-Phase 2.3+)
 | Token | Hex | Usage |

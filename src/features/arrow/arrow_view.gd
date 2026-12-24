@@ -14,6 +14,15 @@ var _base_color: Color = Color.BLACK
 var _track_grid: Array[Vector2] = []
 var _seg_len: float = 0.0
 var _tween: Tween = null
+var _hint_tween: Tween = null
+var _is_hint_active: bool = false
+
+
+func _exit_tree() -> void:
+	_is_hint_active = false
+	_kill_hint_tween()
+	_kill_tween()
+	_restore_visual_state()
 
 
 func setup(
@@ -40,12 +49,51 @@ func update_cell_size(p_cell_size: float) -> void:
 		return
 	cell_size = p_cell_size
 	_line.width = cell_size * GameConfig.LINE_WIDTH_RATIO
+	if _is_hint_active and _hint_tween == null:
+		_line.width *= GameConfig.HINT_WIDTH_SCALE
 	_head.polygon = _build_head_polygon()
 	if not is_busy:
 		_apply_offset(0.0)
 
 
-func play_escape(max_travel: float) -> void:
+func set_hint_active(active: bool, p_reduced_motion: bool = false) -> void:
+	if not active:
+		_is_hint_active = false
+		_kill_hint_tween()
+		_restore_visual_state()
+		return
+
+	if is_escaping or is_busy or _line == null or _head == null:
+		return
+
+	_kill_hint_tween()
+	_is_hint_active = true
+
+	var use_reduced_motion: bool = p_reduced_motion or _is_reduced_motion()
+	if use_reduced_motion:
+		_apply_hint_pulse(1.0)
+		return
+
+	_apply_hint_pulse(0.0)
+	_hint_tween = create_tween()
+	_hint_tween.set_loops()
+	var tw_up: MethodTweener = _hint_tween.tween_method(
+		_apply_hint_pulse, 0.0, 1.0, GameConfig.HINT_PULSE_HALF_DURATION
+	)
+	tw_up.set_trans(Tween.TRANS_SINE)
+	tw_up.set_ease(Tween.EASE_IN_OUT)
+	var tw_down: MethodTweener = _hint_tween.tween_method(
+		_apply_hint_pulse, 1.0, 0.0, GameConfig.HINT_PULSE_HALF_DURATION
+	)
+	tw_down.set_trans(Tween.TRANS_SINE)
+	tw_down.set_ease(Tween.EASE_IN_OUT)
+
+
+func play_escape(max_travel: float, p_reduced_motion_override: int = -1) -> void:
+	set_hint_active(false)
+	var skip_sparks: bool = _is_reduced_motion() if p_reduced_motion_override == -1 else (p_reduced_motion_override == 1)
+	if not skip_sparks:
+		_spawn_escape_sparks()
 	is_escaping = true
 	is_busy = true
 	_kill_tween()
@@ -65,6 +113,7 @@ func play_escape(max_travel: float) -> void:
 func play_bump(bump_cells: float = GameConfig.BUMP_DISTANCE_CELLS) -> void:
 	if is_busy:
 		return
+	set_hint_active(false)
 	is_busy = true
 	_kill_tween()
 	_set_color(GameConfig.ERROR_COLOR)
@@ -112,9 +161,10 @@ func _build_visuals() -> void:
 
 func _build_head_polygon() -> PackedVector2Array:
 	return PackedVector2Array([
-		Vector2(cell_size * 0.34, 0.0),
-		Vector2(-cell_size * 0.20, -cell_size * 0.26),
-		Vector2(-cell_size * 0.20, cell_size * 0.26),
+		Vector2(cell_size * 0.36, 0.0),
+		Vector2(-cell_size * 0.22, -cell_size * 0.28),
+		Vector2(-cell_size * 0.11, 0.0),
+		Vector2(-cell_size * 0.22, cell_size * 0.28),
 	])
 
 
@@ -152,13 +202,73 @@ func _apply_offset(offset: float) -> void:
 	_head.rotation = tangent.angle()
 
 
+func _apply_hint_pulse(t: float) -> void:
+	if _line == null or _head == null:
+		return
+	var base_w: float = cell_size * GameConfig.LINE_WIDTH_RATIO
+	_line.width = lerpf(base_w * 1.08, base_w * GameConfig.HINT_WIDTH_SCALE, t)
+	var head_s: float = lerpf(1.04, GameConfig.HINT_HEAD_SCALE, t)
+	_head.scale = Vector2(head_s, head_s)
+	_set_color(_base_color.lerp(GameConfig.HINT_COLOR, lerpf(0.45, 1.0, t)))
+	modulate.a = lerpf(0.84, 1.0, t)
+
+
+func _spawn_escape_sparks() -> void:
+	if not is_inside_tree() or get_parent() == null or _head == null:
+		return
+
+	var spark_ramp: Gradient = Gradient.new()
+	spark_ramp.set_color(0, Color.WHITE)
+	spark_ramp.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+
+	var sparks: CPUParticles2D = CPUParticles2D.new()
+	sparks.position = _head.position
+	sparks.amount = GameConfig.SPARK_PARTICLE_COUNT
+	sparks.lifetime = GameConfig.SPARK_LIFETIME
+	sparks.one_shot = true
+	sparks.explosiveness = 0.92
+	sparks.direction = -Vector2(direction)
+	sparks.spread = 65.0
+	sparks.gravity = Vector2.ZERO
+	sparks.initial_velocity_min = cell_size * 0.9
+	sparks.initial_velocity_max = cell_size * 2.3
+	sparks.damping_min = cell_size * 2.2
+	sparks.damping_max = cell_size * 3.4
+	sparks.scale_amount_min = maxf(3.0, cell_size * 0.055)
+	sparks.scale_amount_max = maxf(5.5, cell_size * 0.105)
+	sparks.color = _base_color.lerp(GameConfig.RUNE_CYAN, 0.38)
+	sparks.color_ramp = spark_ramp
+	sparks.finished.connect(sparks.queue_free)
+	get_parent().add_child(sparks)
+	sparks.emitting = true
+
+
+func _is_reduced_motion() -> bool:
+	if not is_inside_tree():
+		return false
+	var save_mgr: Node = get_node_or_null("/root/SaveManager")
+	if save_mgr != null:
+		return bool(save_mgr.get("reduced_motion"))
+	return false
+
+
+func _restore_visual_state() -> void:
+	modulate = Color.WHITE
+	if _line != null:
+		_line.width = cell_size * GameConfig.LINE_WIDTH_RATIO
+		_line.default_color = _base_color
+	if _head != null:
+		_head.scale = Vector2.ONE
+		_head.color = _base_color
+
+
 func _set_color(color: Color) -> void:
 	_line.default_color = color
 	_head.color = color
 
 
 func _on_bump_finished() -> void:
-	_set_color(_base_color)
+	_restore_visual_state()
 	is_busy = false
 
 
@@ -166,3 +276,9 @@ func _kill_tween() -> void:
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
 	_tween = null
+
+
+func _kill_hint_tween() -> void:
+	if _hint_tween != null and _hint_tween.is_valid():
+		_hint_tween.kill()
+	_hint_tween = null
