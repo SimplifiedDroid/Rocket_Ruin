@@ -5,12 +5,17 @@ const SCHEMA_VERSION: int = 1
 
 const SECTION_META: String = "meta"
 const SECTION_PROGRESS: String = "progress"
+const SECTION_SHAPES: String = "shapes"
 const SECTION_SETTINGS: String = "settings"
 
 var schema_version: int = SCHEMA_VERSION
 var current_level: int = 1
 var highest_unlocked_level: int = 1
 var best_hearts: Dictionary[int, int] = {}
+
+var shape_level_by_id: Dictionary[String, int] = {}
+var shape_cleared_count_by_id: Dictionary[String, int] = {}
+var shape_best_hearts_by_id: Dictionary[String, int] = {}
 
 var sound_enabled: bool = true
 var haptics_enabled: bool = true
@@ -68,6 +73,39 @@ func load_save(p_path: String = "") -> void:
 			if raw_val is int or raw_val is float:
 				best_hearts[level_num] = maxi(0, int(raw_val))
 
+	var raw_shape_levels: Variant = config.get_value(SECTION_SHAPES, "shape_level_by_id", {})
+	if raw_shape_levels is Dictionary:
+		var level_dict: Dictionary = raw_shape_levels
+		for raw_key: Variant in level_dict.keys():
+			var shape_key: String = str(raw_key).strip_edges()
+			if shape_key.is_empty():
+				continue
+			var raw_val: Variant = level_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				shape_level_by_id[shape_key] = maxi(1, int(raw_val))
+
+	var raw_shape_cleared: Variant = config.get_value(SECTION_SHAPES, "shape_cleared_count_by_id", {})
+	if raw_shape_cleared is Dictionary:
+		var cleared_dict: Dictionary = raw_shape_cleared
+		for raw_key: Variant in cleared_dict.keys():
+			var shape_key: String = str(raw_key).strip_edges()
+			if shape_key.is_empty():
+				continue
+			var raw_val: Variant = cleared_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				shape_cleared_count_by_id[shape_key] = maxi(0, int(raw_val))
+
+	var raw_shape_hearts: Variant = config.get_value(SECTION_SHAPES, "shape_best_hearts_by_id", {})
+	if raw_shape_hearts is Dictionary:
+		var shape_hearts_dict: Dictionary = raw_shape_hearts
+		for raw_key: Variant in shape_hearts_dict.keys():
+			var shape_key: String = str(raw_key).strip_edges()
+			if shape_key.is_empty():
+				continue
+			var raw_val: Variant = shape_hearts_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				shape_best_hearts_by_id[shape_key] = maxi(0, int(raw_val))
+
 	var raw_sound: Variant = config.get_value(SECTION_SETTINGS, "sound_enabled", true)
 	if raw_sound is bool:
 		sound_enabled = raw_sound
@@ -93,6 +131,21 @@ func save(p_path: String = "") -> void:
 	for level_num: int in best_hearts:
 		serialized_hearts[level_num] = best_hearts[level_num]
 	config.set_value(SECTION_PROGRESS, "best_hearts", serialized_hearts)
+
+	var serialized_shape_levels: Dictionary = {}
+	for shape_key: String in shape_level_by_id:
+		serialized_shape_levels[shape_key] = shape_level_by_id[shape_key]
+	config.set_value(SECTION_SHAPES, "shape_level_by_id", serialized_shape_levels)
+
+	var serialized_shape_cleared: Dictionary = {}
+	for shape_key: String in shape_cleared_count_by_id:
+		serialized_shape_cleared[shape_key] = shape_cleared_count_by_id[shape_key]
+	config.set_value(SECTION_SHAPES, "shape_cleared_count_by_id", serialized_shape_cleared)
+
+	var serialized_shape_hearts: Dictionary = {}
+	for shape_key: String in shape_best_hearts_by_id:
+		serialized_shape_hearts[shape_key] = shape_best_hearts_by_id[shape_key]
+	config.set_value(SECTION_SHAPES, "shape_best_hearts_by_id", serialized_shape_hearts)
 
 	config.set_value(SECTION_SETTINGS, "sound_enabled", sound_enabled)
 	config.set_value(SECTION_SETTINGS, "haptics_enabled", haptics_enabled)
@@ -142,10 +195,42 @@ func set_reduced_motion(enabled: bool) -> void:
 	save()
 
 
+func get_shape_level(shape_id: String) -> int:
+	if shape_id.is_empty():
+		return 1
+	return maxi(1, int(shape_level_by_id.get(shape_id, 1)))
+
+
+func get_shape_cleared_count(shape_id: String) -> int:
+	if shape_id.is_empty():
+		return 0
+	return maxi(0, int(shape_cleared_count_by_id.get(shape_id, 0)))
+
+
+func get_shape_best_hearts(shape_id: String) -> int:
+	if shape_id.is_empty():
+		return 0
+	return maxi(0, int(shape_best_hearts_by_id.get(shape_id, 0)))
+
+
+func record_shape_clear(shape_id: String, remaining_hearts: int) -> void:
+	if shape_id.is_empty():
+		return
+	var current_idx: int = get_shape_level(shape_id)
+	shape_level_by_id[shape_id] = current_idx + 1
+	shape_cleared_count_by_id[shape_id] = get_shape_cleared_count(shape_id) + 1
+	var clamped_hearts: int = clampi(remaining_hearts, 0, GameConfig.DEFAULT_HEARTS)
+	shape_best_hearts_by_id[shape_id] = maxi(get_shape_best_hearts(shape_id), clamped_hearts)
+	save()
+
+
 func reset_progress() -> void:
 	current_level = 1
 	highest_unlocked_level = 1
 	best_hearts.clear()
+	shape_level_by_id.clear()
+	shape_cleared_count_by_id.clear()
+	shape_best_hearts_by_id.clear()
 	save()
 
 
@@ -154,6 +239,9 @@ func _apply_defaults() -> void:
 	current_level = 1
 	highest_unlocked_level = 1
 	best_hearts.clear()
+	shape_level_by_id.clear()
+	shape_cleared_count_by_id.clear()
+	shape_best_hearts_by_id.clear()
 	sound_enabled = true
 	haptics_enabled = true
 	reduced_motion = false

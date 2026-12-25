@@ -55,7 +55,7 @@ Rocket Ruin is a tactile, single-board directional escape puzzle:
 
 ### Core Gameplay Integrity Rules
 - Escape legality is strictly determined by each piece's direction and board occupancy. Do not turn this into drag-to-move, manual aiming, or match-3 mechanics unless explicitly requested.
-- Every shipped level JSON in `data/levels/` **must** be deterministically verifiable as solvable via `verify_solvable()` in `tools/generate_levels.py`.
+- Every generated or loaded level **must** be deterministically verifiable as solvable via `BoardState` (per `ADR-014`, runtime generation in `src/core/level_generator.gd` supersedes offline JSON packs in `data/levels/`).
 - `BoardState` is the single source of truth for occupancy, escape legality, hints, and completion. UI tweens and visual nodes must never drive puzzle rules.
 - Guard board input against multi-touch race conditions and lock board input during level-clear delays, game-over delays, and modal overlays.
 
@@ -147,8 +147,9 @@ Maintain strict separation between pure game logic, autoload services, UI/scene 
   - `GameConfig` (`game_config.gd`): Centralized constants, palette tokens, animation timings, layout ratios, UI strings.
   - `ArrowData` (`arrow_data.gd`): Value object holding `id`, `direction`, `cells`, and helper queries (`get_head()`, `get_segment_length()`).
   - `LevelData` (`level_data.gd`): Loaded level container (`level_number`, `width`, `height`, `hearts`, `arrows`).
-  - `BoardState` (`board_state.gd`): Occupancy grid (`PackedInt32Array`), bounds checks, `can_arrow_escape()`, `try_remove_arrow()`, `is_cleared()`, and `get_hint_arrow_id()` (Phase 2.2).
-  - `LevelLoader` (`level_loader.gd`): Static JSON reader and validator for `res://data/levels/level_%03d.json`.
+  - `BoardState` (`board_state.gd`): Occupancy grid (`PackedInt32Array`), bounds checks, `can_arrow_escape()`, `try_remove_arrow()`, `is_cleared()`, and `get_hint_arrow_id()`.
+  - `LevelGenerator` (`level_generator.gd`, Phase 2 / `ADR-014`): Deterministic seeded procedural level generator capped at `9×9` with `BoardState` solvability guarantee (replaces `LevelLoader` / static JSON levels).
+  - `LevelLoader` (`level_loader.gd`): Legacy `v1.0.0` JSON reader (superseded in Phase 2 per `ADR-014`).
 - **`src/autoload/` (Thin Platform/IO Singletons — registered in `project.godot`):**
   - `SaveManager` (`save_manager.gd`, Phase 2.1): `ConfigFile`-backed persistence (`user://save.cfg`) for current level, highest unlocked level, best hearts, and user settings.
   - `AudioManager` (`audio_manager.gd`, Phase 2.3): Pooled `AudioStreamPlayer` SFX controller with streak pitch ramping and mute state.
@@ -191,7 +192,7 @@ Maintain strict separation between pure game logic, autoload services, UI/scene 
 - **Keep Godot closed** before directly editing `.tscn` or `project.godot` via file tools (unless using a live Editor MCP plugin).
 - **Never invent `uid://` strings** manually when adding new `.gd` or `.tscn` files; let Godot generate `.uid` sidecars on import.
 - **Never use `.tres` for player save data**; always use `ConfigFile` (`user://save.cfg`) for safe, schema-tolerant serialization.
-- Keep `data/levels/level_%03d.json` as the single level-data format; do not introduce competing level formats.
+- Generate levels deterministically at runtime via `src/core/level_generator.gd` (`ADR-014`, superseding `ADR-007` static JSON levels once Phase 2 lands); do not hardcode level layouts in GDScript.
 
 ---
 
@@ -203,12 +204,12 @@ E:\Projects\ArrowEscape\arrow-escape\
 ├── AGENTS.md                        # Permanent AI agent instructions
 ├── project.godot                    # Godot 4.8 config, autoloads, icon & boot splash
 ├── export_presets.cfg               # Non-secret Android AAB preset (com.aryabytes.rocketruin)
-├── main.tscn                        # LEGACY unused root scene (do NOT edit; remove in Phase 2.5)
+├── main.tscn                        # LEGACY unused root scene (do NOT edit; remove in Phase 4)
 ├── assets/
 │   ├── textures/                    # icon_512.png, icon_192.png, icon_adaptive_fg/bg.png
-│   └── audio/                       # SFX assets (Phase 2.3)
+│   └── audio/                       # Optional audio folder (Phase 1 / 2.3 uses procedural WAVs)
 ├── data/
-│   └── levels/                      # level_001.json ... level_020.json (scaling to 100 in Phase 2.4)
+│   └── levels/                      # Legacy v1.0.0 JSON baseline (superseded in Phase 2 by ADR-014)
 ├── docs/                            # GAME_DESIGN.md, TECHNICAL_ARCHITECTURE.md, DECISIONS.md
 ├── src/
 │   ├── core/                        # Pure RefCounted logic (zero Node/UI deps)
@@ -216,15 +217,18 @@ E:\Projects\ArrowEscape\arrow-escape\
 │   │   ├── arrow_data.gd
 │   │   ├── level_data.gd
 │   │   ├── board_state.gd
-│   │   └── level_loader.gd
+│   │   ├── level_generator.gd       # Phase 2: deterministic runtime generator (ADR-014)
+│   │   └── level_loader.gd          # Legacy v1.0.0 JSON loader (superseded in Phase 2)
 │   ├── autoload/                    # Singletons (save_manager.gd, audio_manager.gd)
 │   └── features/
 │       ├── arrow/arrow_view.gd
 │       ├── board/board_view.gd
 │       ├── game/
 │       │   ├── game_controller.gd
+│       │   ├── hearts_view.gd
 │       │   └── main.tscn            # ACTIVE main scene
-│       └── level_select/            # Level select & Settings UI (Phase 2.4)
+│       ├── ui/ui_styles.gd
+│       └── level_select/            # Infinite/paginated Level Select & Settings (Phase 3)
 └── tools/
     ├── .gdignore                    # CRITICAL: keeps tools/ out of Godot imports & .aab builds
     ├── generate_levels.py           # Offline level generator & solvability verifier
@@ -321,21 +325,20 @@ If a user prompt conflicts with a rule in `AGENTS.md`, briefly note the conflict
 ---
 
 ## 15. Development Milestones & Phase 2 Roadmap
-### Milestone 1 — Base Playable Release (`v1.0.0`, Version Code `1`) — COMPLETED
-- Portrait gameplay loop (`5×5`–`8×8`), 20 verified solvable JSON levels, tap-to-escape & blocked-bump feedback, 3-heart retry flow, haptics, custom Rocket Ruin icons/boot splash, release-signed `arm64-v8a` `.aab` live and downloading on Google Play Testing.
+### Milestone 1 — Base Playable Release & Core Aids (`v1.0.0` – `v1.0.1`) — COMPLETED
+- Portrait gameplay loop (`5×5`–`8×8`), tap-to-escape & blocked-bump feedback, 3-heart retry flow, haptics, custom Rocket Ruin icons/boot splash (`v1.0.0`).
+- Sub-Phase 2.1 (`SaveManager` at `user://save.cfg`, dynamic safe-area padding, Android Back Quit flow, `tools/run_tests.gd`) and Sub-Phase 2.2 (`BoardState.get_hint_arrow_id()`, hint glow pulse, `%BottomBar` Restart + Hint, multi-touch guard, `TAP_TOLERANCE_CELLS = 0.65`) — COMPLETED.
 
-### Milestone 2 — Phase 2: Mobile Polish, Retention & Production Readiness (`v1.0.1` → `v1.1.0`)
-Implement **only** the sub-phase explicitly requested in the current session:
-- **Sub-Phase 2.1 — Persistence, Safe-Area & Android Lifecycle (`v1.0.1`, Code `2`):**
-  `src/autoload/save_manager.gd` (`ConfigFile` at `user://save.cfg`), dynamic `DisplayServer.get_display_safe_area()` HUD padding, `NOTIFICATION_WM_GO_BACK_REQUEST` Quit/Overlay handling, and `tools/run_tests.gd` headless test harness.
-- **Sub-Phase 2.2 — Gameplay Aids & Touch Ergonomics:**
-  `BoardState.get_hint_arrow_id()`, pulsing hint highlight on `ArrowView`, bottom Restart + Hint bar, multi-touch input guard, and `8×8` tap-tolerance tuning.
-- **Sub-Phase 2.3 — Audio, Haptics & Rocket Ruin Theme (`v1.0.2`, Code `3`):**
-  `src/autoload/audio_manager.gd` (pooled SFX + streak pitch ramp), vector/drawn hearts replacing `♥` glyphs, rounded `StyleBoxFlat` popups, dark ancient-ruin theme alignment, and lightweight `CPUParticles2D` escape sparks.
-- **Sub-Phase 2.4 — Content Scaling (100 Levels) & Level Select:**
-  Upgrade `tools/generate_levels.py` to 100 verified solvable levels across progressive tiers (`5×5`–`9×9`), scrollable `src/features/level_select/` screen with 3-heart badges, and Settings modal (Sound, Haptics, Reduced Motion, confirmed Reset Progress).
-- **Sub-Phase 2.5 — Pre-Launch QA, Optional Telemetry & Production Release (`v1.1.0`, Code `4`):**
-  Remove leftover root `main.tscn`, full regression test pass, Play Console Pre-launch report audit, final offline vs. Firebase decision, refreshed store screenshots, and Production Access submission after Day 14.
+### Milestone 2 — Remaining Phase 2 Roadmap (`v1.0.2` → `v1.1.0`)
+Implement **only** the phase explicitly requested in the current session, and verify `godot --headless --path . --script tools/run_tests.gd` exits `0` after every phase:
+- **Phase 1 — Audio, Vector Hearts & Rocket Ruin Theme (`v1.0.2`, Code `3`):**
+  `src/autoload/audio_manager.gd` (pooled procedural WAV SFX + streak pitch ramp), vector `_draw()` `HeartsView` replacing `♥` glyphs, rounded `StyleBoxFlat` popup cards & buttons (`UIStyles`), Rocket Ruin dark ancient-ruin theme, and lightweight `CPUParticles2D` escape sparks.
+- **Phase 2 — Deterministic Runtime Level Generator (`ADR-014`):**
+  `src/core/level_generator.gd` (NO hardcoded/pre-generated JSON levels; seeded RNG + `BoardState` solvability guarantee; grid capped at `9×9`), replacing static JSON progression (`ADR-014` supersedes `ADR-007`).
+- **Phase 3 — Infinite/Paginated Level Select & Settings:**
+  Infinite/paginated `src/features/level_select/` screen with 3-heart mastery badges and Settings modal (Sound, Haptics, Reduced Motion, confirmed Reset Progress).
+- **Phase 4 — Pre-Launch QA Cleanup & Play Store `v1.1.0` Readiness (Code `4`):**
+  Remove legacy root `main.tscn`, full regression test pass, Play Console Pre-launch report audit, final offline vs. Firebase decision, refreshed store screenshots, and `v1.1.0` Production readiness.
 
 ---
 

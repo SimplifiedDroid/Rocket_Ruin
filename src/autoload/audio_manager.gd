@@ -74,6 +74,12 @@ func reset_streak() -> void:
 	_has_last_escape = false
 
 
+func stop_all() -> void:
+	for player: AudioStreamPlayer in _players:
+		if is_instance_valid(player) and player.playing:
+			player.stop()
+
+
 func get_streak_count() -> int:
 	return _streak_count
 

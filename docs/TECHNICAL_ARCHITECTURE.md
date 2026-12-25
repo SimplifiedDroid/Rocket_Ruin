@@ -28,8 +28,8 @@ All board rules (`src/core/`) extend `RefCounted` and contain **zero** reference
 ### 2.2 Single Authoritative Game State
 `GameController` owns `BoardState` and coordinates level progression, hearts, and UI state transitions. `BoardView` and `ArrowView` never decide whether a tap is legal or whether a level is won.
 
-### 2.3 Data-Driven Levels
-All level grids, heart counts, and piece layouts live in `data/levels/level_%03d.json`. Never hardcode level geometry inside GDScript.
+### 2.3 Deterministic Procedural Levels (`ADR-014`)
+Starting in Phase 2 (`src/core/level_generator.gd`), levels are generated deterministically at runtime from isolated seeded RNGs (`5×5` → `10×10` Infinite plus portrait `7×9` / `8×10`, and curated `10×10` `ShapeDefinition` silhouettes), and verified solvable via `BoardState` before play (superseding static `data/levels/level_%03d.json` files per `ADR-014`). Never hardcode level geometry inside GDScript.
 
 ### 2.4 Signal-Driven Upward Communication
 Views emit typed signals upward (`BoardView.arrow_tapped(arrow_id: int)`), and `GameController` commands views downward via explicit methods (`build_board`, `play_arrow_escape`, `play_arrow_bump`).
@@ -52,7 +52,7 @@ Autoloads (Phase 2+)
 Main Scene (src/features/game/main.tscn)
 └── GameController (src/features/game/game_controller.gd)
         ├── Owns: BoardState (src/core/board_state.gd)
-        │           └── Uses: LevelLoader, LevelData, ArrowData, GameConfig
+        │           └── Uses: LevelGenerator (Phase 2, ADR-014), LevelData, ArrowData, GameConfig
         ├── Commands: BoardView (src/features/board/board_view.gd)
         │               ├── Dots / Rune Grid Layer (Node2D)
         │               └── ArrowView instances (src/features/arrow/arrow_view.gd)
@@ -77,12 +77,16 @@ Main (Node2D — script: game_controller.gd)
 ├── BoardRoot (%BoardRoot, Node2D — script: board_view.gd)
 └── UI (CanvasLayer)
     ├── TopBar (%TopBar — offset dynamically by DisplayServer safe area)
-    │   ├── %LevelLabel (Label)
+    │   ├── %HomeButton (Button — returns to Home or Shape Picker)
+    │   ├── %LevelLabel (Label — `Level N` or `<Shape Name> #N`)
     │   ├── %HeartsView (HeartsView — custom vector _draw() Control)
     │   └── [Phase 2.4] LevelSelectButton, SettingsButton
     ├── BottomBar (%BottomBar, HBoxContainer — offset above bottom safe area)
     │   ├── %RestartButton (Button)
     │   └── %HintButton (Button)
+    ├── %HomeView (HomeView — Infinite, Shapes (10×10), Grids (9×9–64×64) & Settings gear)
+    ├── %SettingsPopup (ColorRect scrim — Sound & Vibration modal bound to SaveManager)
+    ├── %LoadingOverlay (ColorRect scrim — non-blocking large grid generation indicator)
     ├── %ResultPopup (ColorRect scrim)
     │   └── %ResultCard (PanelContainer — StyleBoxFlat card via UIStyles)
     │       └── Panel (VBoxContainer)
@@ -117,6 +121,7 @@ Centralizes all constants, palette arrays, layout margins (`BOARD_MARGIN_X`, `BO
 | `get_segment_length()` | `-> int` | Returns `maxi(1, cells.size() - 1)` |
 
 ### 5.3 `LevelData` (`src/core/level_data.gd`)
+Holds level number, `width`, `height`, `hearts`, `arrows: Array[ArrowData]`, optional `shape_mask: PackedByteArray`, `mode: String` (`"infinite"` / `"shape"`), `shape_id: String`, and `is_cell_playable(cell: Vector2i) -> bool`.
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
 | `level_number` | `int` | 1-indexed level number |
@@ -142,6 +147,7 @@ Centralizes all constants, palette arrays, layout margins (`BOARD_MARGIN_X`, `BO
 ```
 
 ### 5.5 `BoardState` (`src/core/board_state.gd`)
+Tracks `_occupancy: PackedInt32Array`, `_row_masks: PackedInt64Array`, and `_col_masks: PackedInt64Array` for `O(1)` bitmask ray validation (`<= 63` cells per axis, linear fallback above 63), enforces Void = Open Air (`0` bits on voids), rejects non-playable cells in `load_level()`, and exposes `can_arrow_escape()`, `try_remove_arrow()`, `get_hint_arrow_id()`, and `is_cleared()`.
 Stores a flat `PackedInt32Array` occupancy table (`y * width + x`, `-1` for empty) and `_arrows: Dictionary[int, ArrowData]`.
 - `load_level(level: LevelData) -> void`
 - `is_in_bounds(cell: Vector2i) -> bool`
@@ -153,6 +159,7 @@ Stores a flat `PackedInt32Array` occupancy table (`y * width + x`, `-1` for empt
 ---
 
 ## 6. Runtime State & State Machine
+`GameController` tracks explicit modes (`HOME`, `SHAPE_SELECT`, `LOADING_LEVEL`, `READY`, `LEVEL_CLEARED`, `GAME_OVER`, `OVERLAY_OPEN`), boots onto `%HomeView`, routes Android Back cleanly (`Gameplay -> Home / Shape Picker -> Home -> %QuitPopup`), and disables gameplay/buttons outside `READY`.
 
 `GameController` manages explicit gameplay states (formalized in Phase 2.1):
 
@@ -177,7 +184,8 @@ READY <-> OVERLAY_OPEN (Quit / Settings / Level Select)
 | Module | Layer | Responsibilities | Must NOT Do |
 | :--- | :--- | :--- | :--- |
 | `BoardState` | `src/core/` | Occupancy grid, ray checks, removal, clear state, hint lookup | Access Nodes, input, tweens, or files |
-| `LevelLoader` | `src/core/` | Read & validate `level_%03d.json` into `LevelData` | Mutate gameplay state or UI |
+| `LevelGenerator` | `src/core/` | *(ADR-014)* Deterministic seeded runtime level generation for Infinite (`5×5`–`10×10`) and `10×10` Shapes with `BoardState` solvability guarantee | Mutate UI, nodes, or rely on pre-generated JSONs |
+| `LevelLoader` | `src/core/` | *(Legacy `v1.0.0`, superseded in Phase 2 by `LevelGenerator`)* Read `level_%03d.json` into `LevelData` | Mutate gameplay state or UI |
 | `SaveManager` | `src/autoload/` | Persist progress & settings in `user://save.cfg` (`ConfigFile`) | Store `.tres` resources or secrets |
 | `AudioManager` | `src/autoload/` | Pooled `AudioStreamPlayer` SFX (6 players, procedural 16-bit mono WAVs) & streak pitch ramping | Contain puzzle rules |
 | `GameController` | `src/features/game/` | Own `BoardState`, state transitions, hearts, safe-area layout, Android Back, HUD/popups | Perform grid ray math directly |
@@ -211,17 +219,18 @@ Iterates remaining arrow IDs in deterministic ascending sorted order and returns
 2. `BoardView` marks the viewport input handled and emits `arrow_tapped(arrow_id)`.
 3. `GameController._on_arrow_tapped(arrow_id)` checks state (`READY`) and `not _board_view.is_arrow_busy(arrow_id)`, then clears any active hint via `_board_view.clear_hint()`.
 4. `GameController` calls `_board_state.try_remove_arrow(arrow_id)`:
-   - **True (Escape):** `BoardView.play_arrow_escape(arrow_id)` removes the view from active lookup and tweens it off-screen (`queue_free` on finish); `AudioManager` plays pitch-ramped escape SFX (Phase 2.3); `Input.vibrate_handheld(15)` fires if haptics enabled. If `_board_state.is_cleared()`, saves progress and transitions to `LEVEL_CLEARED`.
-   - **False (Blocked):** `BoardView.play_arrow_bump(arrow_id)` plays red bump animation; streak pitch resets; `_hearts` decrements by `1`; HUD updates; `Input.vibrate_handheld(45)` fires if haptics enabled. If `_hearts <= 0`, transitions to `GAME_OVER`.
+- **True (Escape):** `BoardView.play_arrow_escape(arrow_id)` removes the view from active lookup and tweens it off-screen (`queue_free` on finish); `AudioManager` plays pitch-ramped escape SFX (zero vibration on escape). If `_board_state.is_cleared()`, saves progress and transitions to `LEVEL_CLEARED`.
+   - **False (Blocked):** `BoardView.play_arrow_bump(arrow_id)` plays red bump animation; streak pitch resets; `_hearts` decrements by `1`; HUD updates; `Input.vibrate_handheld(45)` fires if `SaveManager.haptics_enabled` (heart-loss-only vibration). If `_hearts <= 0`, transitions to `GAME_OVER`.
 
 ---
 
-## 10. Offline Level Generation & Validation (`tools/generate_levels.py`)
+## 10. Level Generation & Validation (`src/core/level_generator.gd`, `ADR-014`)
+- **`ShapeDefinition` (`src/core/shape_definition.gd`):** Pure `RefCounted` container holding `id`, `display_name`, `width`, `height`, and `shape_mask` (`PackedByteArray` where `1` = playable, `0` = void), plus `is_cell_playable()`, `get_playable_count()`, and `has_isolated_cells()`.
+- **`BoardShapes` (`src/core/board_shapes.gd`):** Static ASCII `#`/`.` parser and curated library of 6 zero-orphan `10×10` shapes (`heart`, `rocket`, `diamond`, `cross`, `ring`, `hourglass`).
+- **`LevelGenerator` (`src/core/level_generator.gd`):** Pure `RefCounted` procedural puzzle builder using isolated `RandomNumberGenerator` instances, explicit deterministic FNV-1a integer hashing for `shape_id`, reverse-placement + dependency-chain scoring, `PackedInt64Array` bitmask raychecks, and mandatory `BoardState` greedy-peel (`get_hint_arrow_id()`) verification with deterministic retry salts (`generate_infinite_level()` up to `10×10` / portrait `7×9` & `8×10`; `generate_shape_level()` targeting `>= 65%` playable cell coverage).
 
-- Uses reverse placement: repeatedly samples candidate pieces whose forward escape ray does not intersect already-placed pieces, favoring candidates that block existing rays (`block_score * 3 + len(cells)`) to create real dependency chains.
-- Runs `verify_solvable(w, h, arrows)` on every generated level by greedily peeling unobstructed pieces until empty; raises `RuntimeError` if any level fails.
-- Deterministic seeds (`seed = 1000 + lvl`) guarantee reproducible regeneration.
-- `tools/.gdignore` ensures Python scripts and test harnesses are never imported by Godot or bundled into Android `.aab` exports.
+- **Runtime Flow (`ADR-014`):** `GameController` delegates level construction to `LevelGenerator` for both Infinite progression (`generate_infinite_level`) and `10×10` silhouettes (`generate_shape_level`), preserving `LevelLoader` / `data/levels/` strictly as baseline test fixtures.
+- **Historical `v1.0.0` Baseline (`tools/generate_levels.py`, superseded by `ADR-014`):** Used reverse placement (`block_score * 3 + len(cells)`) and `verify_solvable(w, h, arrows)` with deterministic seeds (`seed = 1000 + lvl`) to export static JSONs. `tools/.gdignore` keeps Python scripts and test harnesses out of Godot imports and `.aab` exports.
 
 ---
 
@@ -232,28 +241,31 @@ E:\Projects\ArrowEscape\arrow-escape\
 ├── AGENTS.md                        # Permanent AI agent contract
 ├── project.godot                    # Godot 4.8 config, autoloads, icon & boot splash
 ├── export_presets.cfg               # Non-secret Android AAB preset (com.aryabytes.rocketruin)
-├── main.tscn                        # LEGACY unused scene (remove in Sub-Phase 2.5)
+├── main.tscn                        # LEGACY unused scene (remove in Phase 4)
 ├── assets/
 │   ├── textures/                    # icon_512.png, icon_192.png, icon_adaptive_fg/bg.png
-│   └── audio/                       # SFX .wav/.ogg assets (Sub-Phase 2.3)
+│   └── audio/                       # Optional audio folder (procedural WAVs in AudioManager)
 ├── data/
-│   └── levels/                      # level_001.json ... level_020.json (100 in Sub-Phase 2.4)
+│   └── levels/                      # Legacy v1.0.0 JSON baseline (superseded in Phase 2 by ADR-014)
 ├── docs/
 │   ├── GAME_DESIGN.md
 │   ├── TECHNICAL_ARCHITECTURE.md
 │   └── DECISIONS.md
 ├── src/
-│   ├── core/                        # Pure RefCounted logic (zero Node/UI deps)
-│   ├── autoload/                    # SaveManager (2.1), AudioManager (2.3)
+│   ├── core/                        # Pure RefCounted logic (shape_definition.gd, board_shapes.gd, board_state.gd, level_generator.gd)
+│   ├── autoload/                    # SaveManager (2.1 + [shapes]), AudioManager (Phase 1 / 2.3)
 │   └── features/
 │       ├── arrow/arrow_view.gd
 │       ├── board/board_view.gd
+│       ├── home/
+│       │   ├── home_view.gd
+│       │   └── shape_preview.gd
 │       ├── game/
 │       │   ├── game_controller.gd
 │       │   ├── hearts_view.gd
 │       │   └── main.tscn            # ACTIVE main scene
-│       ├── ui/ui_styles.gd          # StyleBoxFlat builders (Sub-Phase 2.3)
-│       └── level_select/            # Level Select & Settings modals (Sub-Phase 2.4)
+│       ├── ui/ui_styles.gd          # StyleBoxFlat builders (Phase 1 / 2.3)
+│       └── level_select/            # Infinite/paginated Level Select & Settings (Phase 3)
 └── tools/
     ├── .gdignore                    # CRITICAL: keeps tools/ out of .aab bundles
     ├── generate_levels.py
@@ -268,7 +280,7 @@ E:\Projects\ArrowEscape\arrow-escape\
 
 - **Dynamic Board Sizing:** `BoardView._layout(viewport_size)` computes `_cell_size = maxf(1.0, floorf(minf(usable_w / _grid_w, usable_h / _grid_h)))` and centers the grid inside the safe playable rectangle; `BoardView.update_layout(viewport_size)` rescales active `ArrowView` pieces (`ArrowView.update_cell_size`) when the viewport changes.
 - **Safe-Area Insets (Sub-Phase 2.1 / 2.2):** `GameController` converts `DisplayServer.get_display_safe_area()` via `BoardView.compute_safe_insets(safe_area, window_rect, viewport_size, is_mobile)` on startup and `get_viewport().size_changed`, falling back cleanly to `0.0` on desktop when `safe_area` reports monitor usable bounds larger than the preview window, updating `%TopBar` offsets, positioning `%BottomBar` cleanly above the bottom safe inset, and reserving vertical space (`absf(_bottom_bar.offset_top) + GameConfig.BOARD_HUD_GAP`) in `BoardView` (`set_safe_insets`) so notches, `%BottomBar`, and Android 15/16 gesture bars never overlap the board.
-- **Android Back Navigation (Sub-Phase 2.1):** `GameController` disables auto-quit (`get_tree().set_auto_accept_quit(false)`) and handles `NOTIFICATION_WM_GO_BACK_REQUEST` in `_notification(what)` to dismiss `%QuitPopup` back to `READY` or open `%QuitPopup` (`OVERLAY_OPEN`) while in `READY`, ignoring Back during `LEVEL_CLEARED` / `GAME_OVER` transitions; `NOTIFICATION_WM_CLOSE_REQUEST` calls `get_tree().quit()` so desktop window close stays functional.
+- **Android Back Navigation:** `GameController` disables auto-quit (`get_tree().set_auto_accept_quit(false)`) and handles `NOTIFICATION_WM_GO_BACK_REQUEST` in `_notification(what)`: Gameplay (`READY` / `LEVEL_CLEARED` / `GAME_OVER`) returns to `HOME` (or `SHAPE_SELECT` in Shapes mode), `SHAPE_SELECT` returns to `HOME`, and `HOME` toggles `%QuitPopup` (`OVERLAY_OPEN`). `NOTIFICATION_WM_CLOSE_REQUEST` calls `get_tree().quit()`.
 
 ---
 
@@ -285,6 +297,11 @@ current_level=1
 highest_unlocked_level=1
 best_hearts={}
 
+[shapes]
+shape_level_by_id={}
+shape_cleared_count_by_id={}
+shape_best_hearts_by_id={}
+
 [settings]
 sound_enabled=true
 haptics_enabled=true
@@ -294,7 +311,7 @@ reduced_motion=false
 - Missing keys fall back cleanly to defaults.
 - Corrupt or unreadable files recover gracefully to defaults without crashing startup.
 - Supports an optional injectable file path (`_init(p_save_path)` / `load_save(p_path)`) so automated tests use an isolated temporary path (`user://test_save_2_1.cfg`) without touching player data.
-- `GameController` resumes `SaveManager.current_level` on startup (clamping safely against `LevelLoader.get_max_level()`), persists clears immediately before the `LEVEL_CLEAR_DELAY` timer, and gates `Input.vibrate_handheld(...)` on `SaveManager.haptics_enabled`.
+- `GameController` boots onto `HomeView` (`GameState.HOME`), passes `SaveManager.current_level` and shape cleared counts, advances `SaveManager` immediately on level clear, and gates `Input.vibrate_handheld(...)` on `SaveManager.haptics_enabled`.
 
 ---
 

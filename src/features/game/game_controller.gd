@@ -2,13 +2,19 @@ class_name GameController
 extends Node2D
 
 enum GameState {
-	INITIALIZING,
+	HOME,
+	SHAPE_SELECT,
+	GRID_SELECT,
 	LOADING_LEVEL,
 	READY,
 	LEVEL_CLEARED,
 	GAME_OVER,
 	OVERLAY_OPEN,
 }
+
+
+class _AsyncGenResult extends RefCounted:
+	var level: LevelData = null
 
 enum PopupAction {
 	NONE,
@@ -19,12 +25,16 @@ enum PopupAction {
 
 @onready var _background: ColorRect = %Background as ColorRect
 @onready var _board_view: BoardView = %BoardRoot as BoardView
+@onready var _top_hud_bg: ColorRect = %TopHudBg as ColorRect
+@onready var _bottom_hud_bg: ColorRect = %BottomHudBg as ColorRect
 @onready var _top_bar: HBoxContainer = %TopBar as HBoxContainer
+@onready var _home_button: Button = %HomeButton as Button
 @onready var _level_label: Label = %LevelLabel as Label
 @onready var _hearts_view: HeartsView = %HeartsView as HeartsView
 @onready var _bottom_bar: HBoxContainer = %BottomBar as HBoxContainer
 @onready var _restart_button: Button = %RestartButton as Button
 @onready var _hint_button: Button = %HintButton as Button
+@onready var _home_view: HomeView = %HomeView as HomeView
 @onready var _result_popup: ColorRect = %ResultPopup as ColorRect
 @onready var _result_card: PanelContainer = %ResultCard as PanelContainer
 @onready var _status_label: Label = %StatusLabel as Label
@@ -34,13 +44,32 @@ enum PopupAction {
 @onready var _quit_label: Label = %QuitLabel as Label
 @onready var _quit_cancel_button: Button = %QuitCancelButton as Button
 @onready var _quit_confirm_button: Button = %QuitConfirmButton as Button
+@onready var _settings_popup: ColorRect = %SettingsPopup as ColorRect
+@onready var _settings_card: PanelContainer = %SettingsCard as PanelContainer
+@onready var _settings_title: Label = %SettingsTitle as Label
+@onready var _sound_label: Label = %SoundLabel as Label
+@onready var _sound_toggle_button: Button = %SoundToggleButton as Button
+@onready var _vibration_label: Label = %VibrationLabel as Label
+@onready var _vibration_toggle_button: Button = %VibrationToggleButton as Button
+@onready var _settings_close_button: Button = %SettingsCloseButton as Button
+@onready var _loading_overlay: ColorRect = %LoadingOverlay as ColorRect
+@onready var _loading_card: PanelContainer = %LoadingCard as PanelContainer
+@onready var _loading_label: Label = %LoadingLabel as Label
 
 var _board_state: BoardState = BoardState.new()
-var _state: GameState = GameState.INITIALIZING
+var _level_generator: LevelGenerator = LevelGenerator.new()
+var _state: GameState = GameState.HOME
+var _state_before_overlay: GameState = GameState.HOME
+var _active_mode: String = "infinite"
+var _active_shape_id: String = ""
+var _active_grid_size: Vector2i = Vector2i(9, 9)
 var _current_level: int = 1
+var _current_level_data: LevelData = null
 var _hearts: int = GameConfig.DEFAULT_HEARTS
 var _max_hearts: int = GameConfig.DEFAULT_HEARTS
 var _pending_action: PopupAction = PopupAction.NONE
+var _transition_token: int = 0
+var _syncing_settings: bool = false
 
 var _base_top_bar_top: float = 48.0
 var _base_top_bar_height: float = 64.0
@@ -54,7 +83,6 @@ var _base_bottom_bar_right: float = -48.0
 
 
 func _ready() -> void:
-	_set_state(GameState.INITIALIZING)
 	get_tree().set_auto_accept_quit(false)
 
 	_base_top_bar_top = _top_bar.offset_top
@@ -67,28 +95,40 @@ func _ready() -> void:
 	_base_bottom_bar_left = _bottom_bar.offset_left
 	_base_bottom_bar_right = _bottom_bar.offset_right
 
+	_home_button.text = GameConfig.TEXT_BTN_HOME
 	_restart_button.text = GameConfig.TEXT_BTN_RESTART
 	_hint_button.text = GameConfig.TEXT_BTN_HINT
 	_quit_label.text = GameConfig.TEXT_QUIT_PROMPT
 	_quit_cancel_button.text = GameConfig.TEXT_BTN_CANCEL
 	_quit_confirm_button.text = GameConfig.TEXT_BTN_EXIT
+	_settings_title.text = GameConfig.TEXT_SETTINGS_TITLE
+	_sound_label.text = GameConfig.TEXT_SETTINGS_SOUND
+	_vibration_label.text = GameConfig.TEXT_SETTINGS_VIBRATION
+	_settings_close_button.text = GameConfig.TEXT_BTN_CLOSE
 
 	_apply_theme()
 
 	_board_view.arrow_tapped.connect(_on_arrow_tapped)
+	_home_button.pressed.connect(_on_home_button_pressed)
 	_restart_button.pressed.connect(_on_restart_pressed)
 	_hint_button.pressed.connect(_on_hint_pressed)
 	_action_button.pressed.connect(_on_action_button_pressed)
 	_quit_cancel_button.pressed.connect(_on_quit_cancel_pressed)
 	_quit_confirm_button.pressed.connect(_on_quit_confirm_pressed)
+	_sound_toggle_button.toggled.connect(_on_sound_toggled)
+	_vibration_toggle_button.toggled.connect(_on_vibration_toggled)
+	_settings_close_button.pressed.connect(_on_settings_close_pressed)
+	_home_view.infinite_selected.connect(_on_home_infinite_selected)
+	_home_view.shapes_menu_requested.connect(_on_home_shapes_menu_requested)
+	_home_view.shape_selected.connect(_on_home_shape_selected)
+	_home_view.grids_menu_requested.connect(_on_home_grids_menu_requested)
+	_home_view.grid_selected.connect(_on_home_grid_selected)
+	_home_view.settings_requested.connect(_on_home_settings_requested)
+	_home_view.back_to_home_requested.connect(_on_home_back_requested)
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
 
 	_apply_safe_area()
-
-	var startup_level: int = _resolve_startup_level(SaveManager.current_level)
-	if startup_level != SaveManager.current_level:
-		SaveManager.set_current_level(startup_level)
-	_load_level(startup_level)
+	_show_home()
 
 
 func _notification(what: int) -> void:
@@ -101,20 +141,33 @@ func _notification(what: int) -> void:
 
 func _apply_theme() -> void:
 	_background.color = GameConfig.BG_COLOR
+	_top_hud_bg.color = Color(GameConfig.BG_COLOR, 0.96)
+	_bottom_hud_bg.color = Color(GameConfig.BG_COLOR, 0.96)
 	_result_popup.color = GameConfig.SCRIM_COLOR
 	_quit_popup.color = GameConfig.SCRIM_COLOR
+	_settings_popup.color = GameConfig.SCRIM_COLOR
+	_loading_overlay.color = GameConfig.SCRIM_COLOR
 
 	_level_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
 	_status_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
 	_quit_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
+	_settings_title.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
+	_sound_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
+	_vibration_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
+	_loading_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
 
 	UIStyles.apply_popup_card(_result_card)
 	UIStyles.apply_popup_card(_quit_card)
+	UIStyles.apply_popup_card(_settings_card)
+	UIStyles.apply_popup_card(_loading_card)
+	UIStyles.apply_button_style(_home_button, UIStyles.ButtonVariant.SECONDARY)
 	UIStyles.apply_button_style(_restart_button, UIStyles.ButtonVariant.SECONDARY)
 	UIStyles.apply_button_style(_hint_button, UIStyles.ButtonVariant.SECONDARY)
 	UIStyles.apply_button_style(_action_button, UIStyles.ButtonVariant.PRIMARY)
 	UIStyles.apply_button_style(_quit_cancel_button, UIStyles.ButtonVariant.SECONDARY)
 	UIStyles.apply_button_style(_quit_confirm_button, UIStyles.ButtonVariant.DANGER)
+	UIStyles.apply_button_style(_settings_close_button, UIStyles.ButtonVariant.SECONDARY)
+	_sync_settings_ui()
 
 
 func _set_state(new_state: GameState) -> void:
@@ -126,40 +179,160 @@ func _set_state(new_state: GameState) -> void:
 		_restart_button.disabled = not is_ready
 	if _hint_button != null:
 		_hint_button.disabled = not is_ready
+	if _home_button != null:
+		_home_button.disabled = (_state == GameState.LOADING_LEVEL or _state == GameState.OVERLAY_OPEN)
 
 
-func _resolve_startup_level(saved_level: int) -> int:
-	var max_level: int = LevelLoader.get_max_level()
-	if max_level <= 0:
-		return 1
-	var clamped: int = clampi(saved_level, 1, max_level)
-	if LevelLoader.level_exists(clamped):
-		return clamped
-	return 1
+func _set_gameplay_chrome_visible(visible_flag: bool) -> void:
+	_top_hud_bg.visible = visible_flag
+	_bottom_hud_bg.visible = visible_flag
+	_top_bar.visible = visible_flag
+	_bottom_bar.visible = visible_flag
 
 
-func _load_level(level_number: int) -> void:
-	_set_state(GameState.LOADING_LEVEL)
-	_current_level = level_number
+func _show_home() -> void:
+	_transition_token += 1
 	AudioManager.reset_streak()
 	_hide_popup()
 	_hide_quit_popup()
+	_hide_settings_popup()
+	_loading_overlay.visible = false
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+	_home_view.show_home(SaveManager.current_level)
+	_set_state(GameState.HOME)
 
-	if not LevelLoader.level_exists(level_number):
-		_board_view.clear_board()
-		_show_popup(
-			GameConfig.TEXT_ALL_CLEARED,
-			GameConfig.TEXT_BTN_REPLAY,
-			PopupAction.REPLAY_FROM_START
-		)
-		_set_state(GameState.OVERLAY_OPEN)
+
+func _show_shape_picker() -> void:
+	_transition_token += 1
+	AudioManager.reset_streak()
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_loading_overlay.visible = false
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+	var shapes: Array[ShapeDefinition] = BoardShapes.get_all_shapes()
+	var cleared_counts: Dictionary[String, int] = {}
+	for shape: ShapeDefinition in shapes:
+		cleared_counts[shape.id] = SaveManager.get_shape_cleared_count(shape.id)
+	_home_view.show_shape_picker(shapes, cleared_counts)
+	_set_state(GameState.SHAPE_SELECT)
+
+
+func _show_grids_picker() -> void:
+	_transition_token += 1
+	AudioManager.reset_streak()
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_loading_overlay.visible = false
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+	_home_view.show_grids_picker()
+	_set_state(GameState.GRID_SELECT)
+
+
+func _start_infinite_level(level_number: int) -> void:
+	_active_mode = "infinite"
+	_active_shape_id = ""
+	_current_level = maxi(1, level_number)
+	var level: LevelData = _level_generator.generate_infinite_level(_current_level)
+	_load_generated_level(level)
+
+
+func _start_shape_level(shape_id: String, puzzle_index: int = -1) -> void:
+	var shape: ShapeDefinition = BoardShapes.get_shape_by_id(shape_id)
+	if shape == null:
+		_show_shape_picker()
+		return
+	_active_mode = "shape"
+	_active_shape_id = shape.id
+	_current_level = puzzle_index if puzzle_index >= 1 else SaveManager.get_shape_level(shape.id)
+	var level: LevelData = _level_generator.generate_shape_level(shape, _current_level)
+	_load_generated_level(level)
+
+
+func _start_grid_level(grid_w: int, grid_h: int, puzzle_index: int = 1) -> void:
+	var safe_w: int = GridPresets.clamp_grid_size(grid_w)
+	var safe_h: int = GridPresets.clamp_grid_size(grid_h)
+	_active_mode = "grid"
+	_active_shape_id = ""
+	_active_grid_size = Vector2i(safe_w, safe_h)
+	_current_level = maxi(1, puzzle_index)
+
+	if safe_w * safe_h >= GameConfig.ASYNC_GENERATION_THRESHOLD_CELLS:
+		_start_grid_level_async(safe_w, safe_h, _current_level)
 		return
 
-	var level: LevelData = LevelLoader.load_level(level_number)
+	var level: LevelData = _level_generator.generate_grid_level(safe_w, safe_h, _current_level)
+	_load_generated_level(level)
+
+
+func _start_grid_level_async(grid_w: int, grid_h: int, seed_index: int) -> void:
+	_transition_token += 1
+	var token: int = _transition_token
+	_set_state(GameState.LOADING_LEVEL)
+	AudioManager.reset_streak()
+	_home_view.hide_view()
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+
+	_loading_label.text = GameConfig.TEXT_GENERATING_FMT % [grid_w, grid_h]
+	_loading_overlay.visible = true
+
+	await get_tree().process_frame
+	if not is_inside_tree() or token != _transition_token:
+		return
+
+	var holder: _AsyncGenResult = _AsyncGenResult.new()
+	var task_id: int = WorkerThreadPool.add_task(func() -> void:
+		var gen: LevelGenerator = LevelGenerator.new()
+		holder.level = gen.generate_grid_level(grid_w, grid_h, seed_index)
+	)
+	while not WorkerThreadPool.is_task_completed(task_id):
+		if not is_inside_tree() or token != _transition_token:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+			return
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task_id)
+
+	if not is_inside_tree() or token != _transition_token:
+		return
+
+	_loading_overlay.visible = false
+	_load_generated_level(holder.level)
+
+
+func _reload_active_level() -> void:
+	if _active_mode == "shape":
+		_start_shape_level(_active_shape_id, _current_level)
+	elif _active_mode == "grid":
+		_start_grid_level(_active_grid_size.x, _active_grid_size.y, _current_level)
+	else:
+		_start_infinite_level(_current_level)
+
+
+func _load_generated_level(level: LevelData) -> void:
+	_transition_token += 1
+	_set_state(GameState.LOADING_LEVEL)
+	AudioManager.reset_streak()
+	_home_view.hide_view()
+	_loading_overlay.visible = false
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_set_gameplay_chrome_visible(true)
+
 	if level == null:
-		push_error("GameController: failed to load level %d" % level_number)
+		push_error("GameController: generated level is null.")
+		_show_home()
 		return
 
+	_current_level_data = level
 	_max_hearts = maxi(1, level.hearts)
 	_hearts = _max_hearts
 	_board_state.load_level(level)
@@ -179,7 +352,6 @@ func _on_arrow_tapped(arrow_id: int) -> void:
 	if _board_state.try_remove_arrow(arrow_id):
 		_board_view.play_arrow_escape(arrow_id)
 		AudioManager.play_escape()
-		_vibrate(GameConfig.HAPTIC_ESCAPE_MS)
 		if _board_state.is_cleared():
 			_handle_level_cleared()
 	else:
@@ -187,16 +359,65 @@ func _on_arrow_tapped(arrow_id: int) -> void:
 		AudioManager.play_blocked()
 		_hearts = maxi(0, _hearts - 1)
 		_update_hud(true)
-		_vibrate(GameConfig.HAPTIC_BLOCKED_MS)
+		_vibrate_heart_loss()
 		if _hearts <= 0:
 			_handle_game_over()
+
+
+func _on_home_button_pressed() -> void:
+	if _state == GameState.LOADING_LEVEL or _state == GameState.OVERLAY_OPEN:
+		return
+	AudioManager.play_ui_click()
+	if _active_mode == "shape":
+		_show_shape_picker()
+	elif _active_mode == "grid":
+		_show_grids_picker()
+	else:
+		_show_home()
+
+
+func _on_home_infinite_selected() -> void:
+	AudioManager.play_ui_click()
+	_start_infinite_level(SaveManager.current_level)
+
+
+func _on_home_shapes_menu_requested() -> void:
+	AudioManager.play_ui_click()
+	_show_shape_picker()
+
+
+func _on_home_shape_selected(shape_id: String) -> void:
+	AudioManager.play_ui_click()
+	_start_shape_level(shape_id)
+
+
+func _on_home_grids_menu_requested() -> void:
+	AudioManager.play_ui_click()
+	_show_grids_picker()
+
+
+func _on_home_grid_selected(grid_w: int, grid_h: int) -> void:
+	AudioManager.play_ui_click()
+	_start_grid_level(grid_w, grid_h, 1)
+
+
+func _on_home_settings_requested() -> void:
+	if _state != GameState.HOME:
+		return
+	AudioManager.play_ui_click()
+	_open_settings_popup()
+
+
+func _on_home_back_requested() -> void:
+	AudioManager.play_ui_click()
+	_show_home()
 
 
 func _on_restart_pressed() -> void:
 	if _state != GameState.READY:
 		return
 	AudioManager.play_ui_click()
-	_load_level(_current_level)
+	_reload_active_level()
 
 
 func _on_hint_pressed() -> void:
@@ -210,22 +431,41 @@ func _on_hint_pressed() -> void:
 
 func _handle_level_cleared() -> void:
 	_set_state(GameState.LEVEL_CLEARED)
-	SaveManager.record_level_clear(_current_level, _hearts, _current_level + 1)
+	var token: int = _transition_token
+	if _active_mode == "shape":
+		SaveManager.record_shape_clear(_active_shape_id, _hearts)
+	elif _active_mode == "infinite":
+		SaveManager.record_level_clear(_current_level, _hearts, _current_level + 1)
 	await get_tree().create_timer(GameConfig.LEVEL_CLEAR_DELAY).timeout
-	if not is_inside_tree() or _state != GameState.LEVEL_CLEARED:
+	if not is_inside_tree() or token != _transition_token or _state != GameState.LEVEL_CLEARED:
 		return
 	AudioManager.play_level_clear()
-	_show_popup(
-		GameConfig.TEXT_CLEARED_FMT % _current_level,
-		GameConfig.TEXT_BTN_NEXT,
-		PopupAction.NEXT_LEVEL
-	)
+	if _active_mode == "shape":
+		var shape_name: String = _get_active_shape_display_name()
+		_show_popup(
+			GameConfig.TEXT_SHAPE_CLEARED_TITLE_FMT % [shape_name, _current_level],
+			GameConfig.TEXT_BTN_NEXT_PUZZLE,
+			PopupAction.NEXT_LEVEL
+		)
+	elif _active_mode == "grid":
+		_show_popup(
+			GameConfig.TEXT_GRID_CLEARED_TITLE_FMT % [_active_grid_size.x, _active_grid_size.y],
+			GameConfig.TEXT_BTN_NEXT_GRID,
+			PopupAction.NEXT_LEVEL
+		)
+	else:
+		_show_popup(
+			GameConfig.TEXT_CLEARED_FMT % _current_level,
+			GameConfig.TEXT_BTN_NEXT,
+			PopupAction.NEXT_LEVEL
+		)
 
 
 func _handle_game_over() -> void:
 	_set_state(GameState.GAME_OVER)
+	var token: int = _transition_token
 	await get_tree().create_timer(GameConfig.GAME_OVER_DELAY).timeout
-	if not is_inside_tree() or _state != GameState.GAME_OVER:
+	if not is_inside_tree() or token != _transition_token or _state != GameState.GAME_OVER:
 		return
 	AudioManager.play_game_over()
 	_show_popup(
@@ -235,8 +475,27 @@ func _handle_game_over() -> void:
 	)
 
 
+func _get_active_shape_display_name() -> String:
+	var shape: ShapeDefinition = BoardShapes.get_shape_by_id(_active_shape_id)
+	if shape != null:
+		return shape.display_name
+	return _active_shape_id.capitalize()
+
+
 func _update_hud(animate_heart_loss: bool = false) -> void:
-	_level_label.text = GameConfig.TEXT_LEVEL_FMT % _current_level
+	if _active_mode == "shape":
+		_level_label.text = GameConfig.TEXT_SHAPE_HUD_FMT % [
+			_get_active_shape_display_name(),
+			_current_level,
+		]
+	elif _active_mode == "grid":
+		_level_label.text = GameConfig.TEXT_GRID_HUD_FMT % [
+			_active_grid_size.x,
+			_active_grid_size.y,
+			_current_level,
+		]
+	else:
+		_level_label.text = GameConfig.TEXT_LEVEL_FMT % _current_level
 	_hearts_view.set_hearts(_hearts, _max_hearts, animate_heart_loss)
 
 
@@ -253,6 +512,7 @@ func _hide_popup() -> void:
 
 
 func _open_quit_popup() -> void:
+	_state_before_overlay = _state
 	_quit_popup.visible = true
 	_set_state(GameState.OVERLAY_OPEN)
 
@@ -264,7 +524,69 @@ func _hide_quit_popup() -> void:
 
 func _dismiss_quit_popup() -> void:
 	_hide_quit_popup()
-	_set_state(GameState.READY)
+	_set_state(_state_before_overlay)
+
+
+func _open_settings_popup() -> void:
+	_state_before_overlay = _state
+	_sync_settings_ui()
+	_settings_popup.visible = true
+	_set_state(GameState.OVERLAY_OPEN)
+
+
+func _hide_settings_popup() -> void:
+	if _settings_popup != null:
+		_settings_popup.visible = false
+
+
+func _dismiss_settings_popup() -> void:
+	_hide_settings_popup()
+	_set_state(_state_before_overlay)
+
+
+func _sync_settings_ui() -> void:
+	_syncing_settings = true
+	if _sound_toggle_button != null:
+		_sound_toggle_button.button_pressed = SaveManager.sound_enabled
+		_update_toggle_button_visual(_sound_toggle_button, SaveManager.sound_enabled)
+	if _vibration_toggle_button != null:
+		_vibration_toggle_button.button_pressed = SaveManager.haptics_enabled
+		_update_toggle_button_visual(_vibration_toggle_button, SaveManager.haptics_enabled)
+	_syncing_settings = false
+
+
+func _update_toggle_button_visual(button: Button, enabled: bool) -> void:
+	if button == null:
+		return
+	button.text = GameConfig.TEXT_TOGGLE_ON if enabled else GameConfig.TEXT_TOGGLE_OFF
+	UIStyles.apply_button_style(
+		button,
+		UIStyles.ButtonVariant.PRIMARY if enabled else UIStyles.ButtonVariant.SECONDARY
+	)
+
+
+func _on_sound_toggled(enabled: bool) -> void:
+	if _syncing_settings:
+		return
+	SaveManager.set_sound_enabled(enabled)
+	_update_toggle_button_visual(_sound_toggle_button, enabled)
+	if enabled:
+		AudioManager.play_ui_click()
+	else:
+		AudioManager.stop_all()
+
+
+func _on_vibration_toggled(enabled: bool) -> void:
+	if _syncing_settings:
+		return
+	SaveManager.set_haptics_enabled(enabled)
+	_update_toggle_button_visual(_vibration_toggle_button, enabled)
+	AudioManager.play_ui_click()
+
+
+func _on_settings_close_pressed() -> void:
+	AudioManager.play_ui_click()
+	_dismiss_settings_popup()
 
 
 func _handle_back_request() -> void:
@@ -272,8 +594,24 @@ func _handle_back_request() -> void:
 		_dismiss_quit_popup()
 		return
 
-	if _state == GameState.READY:
-		_open_quit_popup()
+	if _settings_popup != null and _settings_popup.visible:
+		_dismiss_settings_popup()
+		return
+
+	match _state:
+		GameState.READY, GameState.LEVEL_CLEARED, GameState.GAME_OVER, GameState.LOADING_LEVEL:
+			if _active_mode == "shape":
+				_show_shape_picker()
+			elif _active_mode == "grid":
+				_show_grids_picker()
+			else:
+				_show_home()
+		GameState.SHAPE_SELECT, GameState.GRID_SELECT:
+			_show_home()
+		GameState.HOME:
+			_open_quit_popup()
+		_:
+			pass
 
 
 func _on_quit_cancel_pressed() -> void:
@@ -291,12 +629,17 @@ func _on_action_button_pressed() -> void:
 	AudioManager.play_ui_click()
 	match _pending_action:
 		PopupAction.NEXT_LEVEL:
-			_load_level(_current_level + 1)
+			if _active_mode == "shape":
+				_start_shape_level(_active_shape_id, SaveManager.get_shape_level(_active_shape_id))
+			elif _active_mode == "grid":
+				_start_grid_level(_active_grid_size.x, _active_grid_size.y, _current_level + 1)
+			else:
+				_start_infinite_level(_current_level + 1)
 		PopupAction.RETRY_LEVEL:
-			_load_level(_current_level)
+			_reload_active_level()
 		PopupAction.REPLAY_FROM_START:
 			SaveManager.set_current_level(1)
-			_load_level(1)
+			_start_infinite_level(1)
 		PopupAction.NONE:
 			pass
 
@@ -343,6 +686,11 @@ func _apply_safe_area() -> void:
 	_bottom_bar.offset_left = _base_bottom_bar_left + left_safe_vp
 	_bottom_bar.offset_right = _base_bottom_bar_right - right_safe_vp
 
+	_top_hud_bg.offset_top = 0.0
+	_top_hud_bg.offset_bottom = _top_bar.offset_bottom + 12.0
+	_bottom_hud_bg.offset_top = _bottom_bar.offset_top - 12.0
+	_bottom_hud_bg.offset_bottom = 0.0
+
 	var board_top_inset: float = maxf(
 		GameConfig.BOARD_TOP_INSET,
 		_top_bar.offset_bottom + GameConfig.BOARD_HUD_GAP
@@ -356,10 +704,13 @@ func _apply_safe_area() -> void:
 		left_safe_vp + right_safe_vp + GameConfig.BOARD_MARGIN_X
 	)
 
+	if _home_view != null:
+		_home_view.apply_safe_insets(insets)
+
 	_board_view.set_safe_insets(board_top_inset, board_bottom_inset, board_horizontal_inset)
 	_board_view.update_layout(viewport_size)
 
 
-func _vibrate(duration_ms: int) -> void:
+func _vibrate_heart_loss() -> void:
 	if SaveManager.haptics_enabled:
-		Input.vibrate_handheld(duration_ms)
+		Input.vibrate_handheld(GameConfig.HAPTIC_BLOCKED_MS)

@@ -3,6 +3,13 @@ extends Node2D
 
 signal arrow_tapped(arrow_id: int)
 
+enum GestureMode {
+	NONE,
+	PENDING_TAP,
+	PANNING,
+	PINCHING,
+}
+
 var _grid_w: int = 0
 var _grid_h: int = 0
 var _cell_size: float = 80.0
@@ -12,8 +19,25 @@ var _hinted_arrow_id: int = -1
 var _top_inset: float = GameConfig.BOARD_TOP_INSET
 var _bottom_inset: float = GameConfig.BOARD_BOTTOM_INSET
 var _horizontal_inset: float = GameConfig.BOARD_MARGIN_X
+var _viewport_size: Vector2 = Vector2(720.0, 1280.0)
+var _zoom: float = 1.0
+var _max_zoom: float = 1.0
+var _pan_offset: Vector2 = Vector2.ZERO
+var _touches: Dictionary[int, Vector2] = {}
+var _gesture_mode: GestureMode = GestureMode.NONE
+var _primary_start_pos: Vector2 = Vector2.ZERO
+var _primary_last_pos: Vector2 = Vector2.ZERO
+var _prev_pinch_dist: float = 0.0
+var _prev_pinch_mid: Vector2 = Vector2.ZERO
+var _suppress_tap_until_all_released: bool = false
+var _mouse_pressed: bool = false
+var _mouse_panning: bool = false
+var _mouse_start_pos: Vector2 = Vector2.ZERO
+var _mouse_last_pos: Vector2 = Vector2.ZERO
 var _dots_layer: Node2D = null
 var _board_style: StyleBoxFlat = null
+var _tile_style: StyleBoxFlat = null
+var _shape_mask: PackedByteArray = PackedByteArray()
 var _arrow_views: Dictionary[int, ArrowView] = {}
 
 
@@ -26,6 +50,7 @@ func build_board(level: LevelData, viewport_size: Vector2) -> void:
 	clear_board()
 	_grid_w = level.width
 	_grid_h = level.height
+	_shape_mask = level.shape_mask.duplicate()
 	_layout(viewport_size)
 
 	for i: int in range(level.arrows.size()):
@@ -42,17 +67,71 @@ func build_board(level: LevelData, viewport_size: Vector2) -> void:
 
 func clear_board() -> void:
 	clear_hint()
-	_active_touch_index = -1
+	_reset_navigation_and_touches()
+	_grid_w = 0
+	_grid_h = 0
+	_zoom = 1.0
+	_max_zoom = 1.0
+	_pan_offset = Vector2.ZERO
+	scale = Vector2.ONE
+	_shape_mask = PackedByteArray()
 	for child: Node in get_children():
 		if child is ArrowView or child is CPUParticles2D:
 			child.queue_free()
 	_arrow_views.clear()
+	if _dots_layer != null:
+		_dots_layer.queue_redraw()
+
+
+func is_cell_playable(cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.x >= _grid_w or cell.y >= _grid_h:
+		return false
+	if _shape_mask.is_empty():
+		return true
+	if _shape_mask.size() != _grid_w * _grid_h:
+		return false
+	return _shape_mask[cell.y * _grid_w + cell.x] != 0
 
 
 func set_input_enabled(enabled: bool) -> void:
 	_input_enabled = enabled
 	if not _input_enabled:
-		_active_touch_index = -1
+		_reset_navigation_and_touches()
+
+
+func is_navigation_enabled() -> bool:
+	return _grid_w > 0 and _grid_h > 0 and (
+		_cell_size < GameConfig.MIN_COMFORTABLE_CELL_SIZE
+		or maxi(_grid_w, _grid_h) >= GameConfig.MIN_NAVIGABLE_GRID_DIM
+	)
+
+
+func get_zoom() -> float:
+	return _zoom
+
+
+func get_max_zoom() -> float:
+	return _max_zoom
+
+
+func get_pan_offset() -> Vector2:
+	return _pan_offset
+
+
+func set_zoom_at_screen_pos(target_zoom: float, focus_screen_pos: Vector2) -> void:
+	if not is_navigation_enabled():
+		_zoom = 1.0
+		_pan_offset = Vector2.ZERO
+		_apply_transform()
+		return
+	var canvas_xform: Transform2D = get_canvas_transform() if is_inside_tree() else Transform2D.IDENTITY
+	var focus_world: Vector2 = canvas_xform.affine_inverse() * focus_screen_pos
+	var focus_local: Vector2 = (focus_world - position) / maxf(0.001, _zoom)
+	_zoom = clampf(target_zoom, 1.0, _max_zoom)
+	var board_center_fit: Vector2 = _get_playable_center()
+	var board_local_size: Vector2 = Vector2(float(_grid_w), float(_grid_h)) * _cell_size
+	_pan_offset = focus_world - focus_local * _zoom - board_center_fit + (board_local_size * 0.5) * _zoom
+	_apply_transform()
 
 
 func set_safe_insets(
@@ -166,6 +245,10 @@ func play_arrow_bump(arrow_id: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_navigation_enabled():
+		_handle_navigable_input(event)
+		return
+
 	if event is InputEventScreenTouch:
 		var touch_event: InputEventScreenTouch = event
 		if not touch_event.pressed:
@@ -188,6 +271,175 @@ func _unhandled_input(event: InputEvent) -> void:
 			_handle_tap_at_screen_pos(mouse_event.position)
 
 
+func _handle_navigable_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch_event: InputEventScreenTouch = event
+		if touch_event.pressed:
+			if not _input_enabled:
+				return
+			_touches[touch_event.index] = touch_event.position
+			if _touches.size() == 1 and not _suppress_tap_until_all_released:
+				_active_touch_index = touch_event.index
+				_gesture_mode = GestureMode.PENDING_TAP
+				_primary_start_pos = touch_event.position
+				_primary_last_pos = touch_event.position
+			elif _touches.size() >= 2:
+				_gesture_mode = GestureMode.PINCHING
+				_suppress_tap_until_all_released = true
+				_active_touch_index = -1
+				var pair: Array[Vector2] = _get_first_two_touches()
+				_prev_pinch_dist = maxf(1.0, pair[0].distance_to(pair[1]))
+				_prev_pinch_mid = (pair[0] + pair[1]) * 0.5
+		else:
+			var released_pos: Vector2 = touch_event.position
+			_touches.erase(touch_event.index)
+			if _touches.is_empty():
+				var should_tap: bool = (
+					_input_enabled
+					and _gesture_mode == GestureMode.PENDING_TAP
+					and not _suppress_tap_until_all_released
+					and released_pos.distance_to(_primary_start_pos) <= GameConfig.PAN_DEADZONE_PX
+				)
+				_reset_navigation_and_touches()
+				if should_tap:
+					_handle_tap_at_screen_pos(released_pos)
+			elif _touches.size() == 1:
+				_suppress_tap_until_all_released = true
+				_gesture_mode = GestureMode.PANNING
+				var remaining_idx: int = int(_touches.keys()[0])
+				_active_touch_index = remaining_idx
+				_primary_last_pos = _touches[remaining_idx]
+			else:
+				var pair: Array[Vector2] = _get_first_two_touches()
+				_prev_pinch_dist = maxf(1.0, pair[0].distance_to(pair[1]))
+				_prev_pinch_mid = (pair[0] + pair[1]) * 0.5
+		return
+
+	if event is InputEventScreenDrag:
+		if not _input_enabled:
+			return
+		var drag_event: InputEventScreenDrag = event
+		if not _touches.has(drag_event.index):
+			return
+		_touches[drag_event.index] = drag_event.position
+
+		if _touches.size() >= 2:
+			_gesture_mode = GestureMode.PINCHING
+			_suppress_tap_until_all_released = true
+			var pair: Array[Vector2] = _get_first_two_touches()
+			var cur_dist: float = maxf(1.0, pair[0].distance_to(pair[1]))
+			var cur_mid: Vector2 = (pair[0] + pair[1]) * 0.5
+			var zoom_factor: float = cur_dist / maxf(1.0, _prev_pinch_dist)
+			_apply_pinch_delta(zoom_factor, _prev_pinch_mid, cur_mid)
+			_prev_pinch_dist = cur_dist
+			_prev_pinch_mid = cur_mid
+			_mark_input_handled()
+			return
+
+		if drag_event.index == _active_touch_index:
+			if _gesture_mode == GestureMode.PENDING_TAP:
+				if drag_event.position.distance_to(_primary_start_pos) > GameConfig.PAN_DEADZONE_PX:
+					_gesture_mode = GestureMode.PANNING
+					_suppress_tap_until_all_released = true
+					_pan_by_screen_delta(drag_event.position - _primary_last_pos)
+					_primary_last_pos = drag_event.position
+					_mark_input_handled()
+			elif _gesture_mode == GestureMode.PANNING:
+				_pan_by_screen_delta(drag_event.position - _primary_last_pos)
+				_primary_last_pos = drag_event.position
+				_mark_input_handled()
+		return
+
+	if event is InputEventMouseButton:
+		var mouse_event: InputEventMouseButton = event
+		if mouse_event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if not _input_enabled or not _touches.is_empty():
+			return
+		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			set_zoom_at_screen_pos(_zoom * GameConfig.ZOOM_STEP_FACTOR, mouse_event.position)
+			_mark_input_handled()
+			return
+		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			set_zoom_at_screen_pos(_zoom / GameConfig.ZOOM_STEP_FACTOR, mouse_event.position)
+			_mark_input_handled()
+			return
+		if mouse_event.button_index == MOUSE_BUTTON_LEFT:
+			if mouse_event.pressed:
+				_mouse_pressed = true
+				_mouse_panning = false
+				_mouse_start_pos = mouse_event.position
+				_mouse_last_pos = mouse_event.position
+			else:
+				var was_panning: bool = _mouse_panning
+				var was_pressed: bool = _mouse_pressed
+				_mouse_pressed = false
+				_mouse_panning = false
+				if was_pressed and not was_panning and mouse_event.position.distance_to(_mouse_start_pos) <= GameConfig.PAN_DEADZONE_PX:
+					_handle_tap_at_screen_pos(mouse_event.position)
+		return
+
+	if event is InputEventMouseMotion:
+		if not _input_enabled or not _mouse_pressed or not _touches.is_empty():
+			return
+		var motion_event: InputEventMouseMotion = event
+		if motion_event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if not _mouse_panning:
+			if motion_event.position.distance_to(_mouse_start_pos) > GameConfig.PAN_DEADZONE_PX:
+				_mouse_panning = true
+				_pan_by_screen_delta(motion_event.position - _mouse_last_pos)
+				_mouse_last_pos = motion_event.position
+				_mark_input_handled()
+		else:
+			_pan_by_screen_delta(motion_event.position - _mouse_last_pos)
+			_mouse_last_pos = motion_event.position
+			_mark_input_handled()
+
+
+func _mark_input_handled() -> void:
+	var vp: Viewport = get_viewport() if is_inside_tree() else null
+	if vp != null:
+		vp.set_input_as_handled()
+
+
+func _reset_navigation_and_touches() -> void:
+	_active_touch_index = -1
+	_touches.clear()
+	_gesture_mode = GestureMode.NONE
+	_suppress_tap_until_all_released = false
+	_mouse_pressed = false
+	_mouse_panning = false
+
+
+func _get_first_two_touches() -> Array[Vector2]:
+	var keys: Array = _touches.keys()
+	keys.sort()
+	return [_touches[int(keys[0])], _touches[int(keys[1])]]
+
+
+func _pan_by_screen_delta(screen_delta: Vector2) -> void:
+	var canvas_xform: Transform2D = get_canvas_transform() if is_inside_tree() else Transform2D.IDENTITY
+	var inv: Transform2D = canvas_xform.affine_inverse()
+	var world_delta: Vector2 = inv.basis_xform(screen_delta)
+	_pan_offset += world_delta
+	_apply_transform()
+
+
+func _apply_pinch_delta(zoom_factor: float, prev_mid_screen: Vector2, cur_mid_screen: Vector2) -> void:
+	var canvas_xform: Transform2D = get_canvas_transform() if is_inside_tree() else Transform2D.IDENTITY
+	var inv: Transform2D = canvas_xform.affine_inverse()
+	var prev_mid_world: Vector2 = inv * prev_mid_screen
+	var cur_mid_world: Vector2 = inv * cur_mid_screen
+
+	var focus_local: Vector2 = (prev_mid_world - position) / maxf(0.001, _zoom)
+	_zoom = clampf(_zoom * zoom_factor, 1.0, _max_zoom)
+	var board_center_fit: Vector2 = _get_playable_center()
+	var board_local_size: Vector2 = Vector2(float(_grid_w), float(_grid_h)) * _cell_size
+	_pan_offset = cur_mid_world - focus_local * _zoom - board_center_fit + (board_local_size * 0.5) * _zoom
+	_apply_transform()
+
+
 func _handle_tap_at_screen_pos(screen_pos: Vector2) -> void:
 	var canvas_xform: Transform2D = get_canvas_transform() if is_inside_tree() else Transform2D.IDENTITY
 	var world_pos: Vector2 = canvas_xform.affine_inverse() * screen_pos
@@ -202,33 +454,92 @@ func _handle_tap_at_screen_pos(screen_pos: Vector2) -> void:
 func _layout(viewport_size: Vector2) -> void:
 	if _grid_w <= 0 or _grid_h <= 0:
 		return
+	_viewport_size = viewport_size
 	var usable_w: float = maxf(1.0, viewport_size.x - _horizontal_inset)
 	var usable_h: float = maxf(1.0, viewport_size.y - (_top_inset + _bottom_inset))
 	_cell_size = maxf(1.0, floorf(minf(usable_w / float(_grid_w), usable_h / float(_grid_h))))
-	position = Vector2(
-		(viewport_size.x - float(_grid_w) * _cell_size) * 0.5,
-		_top_inset + (usable_h - float(_grid_h) * _cell_size) * 0.5
+	if is_navigation_enabled():
+		_max_zoom = maxf(2.0, GameConfig.MAX_ZOOM_CELL_SIZE / maxf(1.0, _cell_size))
+	else:
+		_max_zoom = 1.0
+		_zoom = 1.0
+		_pan_offset = Vector2.ZERO
+	_apply_transform()
+
+
+func _get_playable_center() -> Vector2:
+	var usable_h: float = maxf(1.0, _viewport_size.y - (_top_inset + _bottom_inset))
+	return Vector2(
+		_viewport_size.x * 0.5,
+		_top_inset + usable_h * 0.5
 	)
+
+
+func _apply_transform() -> void:
+	if _grid_w <= 0 or _grid_h <= 0:
+		scale = Vector2.ONE
+		return
+	_zoom = clampf(_zoom, 1.0, _max_zoom)
+	var board_local_size: Vector2 = Vector2(float(_grid_w), float(_grid_h)) * _cell_size
+	var scaled_size: Vector2 = board_local_size * _zoom
+	var usable_w: float = maxf(1.0, _viewport_size.x - _horizontal_inset)
+	var usable_h: float = maxf(1.0, _viewport_size.y - (_top_inset + _bottom_inset))
+
+	var max_pan_x: float = 0.0
+	if scaled_size.x > usable_w:
+		max_pan_x = (scaled_size.x - usable_w) * 0.5 + 36.0
+	var max_pan_y: float = 0.0
+	if scaled_size.y > usable_h:
+		max_pan_y = (scaled_size.y - usable_h) * 0.5 + 24.0
+
+	_pan_offset.x = clampf(_pan_offset.x, -max_pan_x, max_pan_x)
+	_pan_offset.y = clampf(_pan_offset.y, -max_pan_y, max_pan_y)
+
+	var board_center: Vector2 = _get_playable_center() + _pan_offset
+	scale = Vector2(_zoom, _zoom)
+	position = board_center - scaled_size * 0.5
 
 
 func _draw_dot_grid() -> void:
 	if _grid_w <= 0 or _grid_h <= 0:
 		return
-	if _board_style == null:
-		_board_style = UIStyles.create_board_backing_style()
-	var pad: float = clampf(_cell_size * 0.22, 10.0, 18.0)
-	var board_rect: Rect2 = Rect2(
-		-pad,
-		-pad,
-		float(_grid_w) * _cell_size + pad * 2.0,
-		float(_grid_h) * _cell_size + pad * 2.0
-	)
-	_dots_layer.draw_style_box(_board_style, board_rect)
 
+	var is_masked: bool = not _shape_mask.is_empty()
+	if not is_masked:
+		if _board_style == null:
+			_board_style = UIStyles.create_board_backing_style()
+		var pad: float = clampf(_cell_size * 0.22, 10.0, 18.0)
+		var board_rect: Rect2 = Rect2(
+			-pad,
+			-pad,
+			float(_grid_w) * _cell_size + pad * 2.0,
+			float(_grid_h) * _cell_size + pad * 2.0
+		)
+		_dots_layer.draw_style_box(_board_style, board_rect)
+
+	if _tile_style == null:
+		_tile_style = StyleBoxFlat.new()
+		_tile_style.bg_color = GameConfig.BOARD_TILE_BG
+		_tile_style.border_color = GameConfig.BOARD_TILE_BORDER
+		_tile_style.set_border_width_all(1)
+		_tile_style.set_corner_radius_all(6)
+
+	var tile_gap: float = maxf(1.5, _cell_size * 0.045)
 	var radius: float = _cell_size * GameConfig.DOT_RADIUS_RATIO
 	var core_radius: float = radius * 0.45
 	for y: int in range(_grid_h):
 		for x: int in range(_grid_w):
+			var cell: Vector2i = Vector2i(x, y)
+			if not is_cell_playable(cell):
+				continue
+			if is_masked:
+				var tile_rect: Rect2 = Rect2(
+					float(x) * _cell_size + tile_gap,
+					float(y) * _cell_size + tile_gap,
+					_cell_size - tile_gap * 2.0,
+					_cell_size - tile_gap * 2.0
+				)
+				_dots_layer.draw_style_box(_tile_style, tile_rect)
 			var center: Vector2 = Vector2(float(x) + 0.5, float(y) + 0.5) * _cell_size
 			_dots_layer.draw_circle(center, radius, GameConfig.DOT_COLOR)
 			_dots_layer.draw_circle(center, core_radius, GameConfig.DOT_CORE_COLOR)

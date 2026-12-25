@@ -129,8 +129,8 @@ Enables headless unit testing of puzzle logic, prevents UI animation state from 
 
 ## ADR-007 — JSON Level Format & Offline Reverse-Placement Generator
 
-**Status:** Accepted  
-**Date:** 2026-12-22
+**Status:** Superseded (by ADR-014)  
+**Date:** 2026-12-22 *(superseded 2026-12-23)*
 
 ### Decision
 Levels are stored as `data/levels/level_%03d.json` and generated offline by `tools/generate_levels.py` using seeded reverse placement followed by mandatory `verify_solvable()` validation.
@@ -238,7 +238,58 @@ Protects the app's permanent signing identity, keeps the repository lightweight,
 
 ### Consequences
 - AI agents are strictly forbidden from reading, printing, or staging `E:\Keys\`, `export_credentials.cfg`, or `builds/`.
-- Unused legacy root `main.tscn` will be removed in Sub-Phase 2.5 after confirming zero references.
+- Unused legacy root `main.tscn` will be removed in Phase 4 (Pre-launch QA cleanup) after confirming zero references.
+
+---
+
+## ADR-014 — Deterministic Runtime Procedural Level Generator, `shape_mask` & Home Flow (`src/core/level_generator.gd`)
+
+**Status:** Accepted & Implemented (`10×10` Shapes + Home Mode Flow)  
+**Date:** 2026-12-23 (Updated 2026-12-24)
+
+### Context
+Static pre-generated JSON level files (`data/levels/level_%03d.json`) cap progression at a fixed file count and require offline regeneration whenever progression tiers or silhouettes change. Rocket Ruin also needed curated `10×10` non-rectangular silhouette puzzles (`heart`, `rocket`, `diamond`, `cross`, `ring`, `hourglass`) alongside continuous rectangular Infinite progression and a Home screen entry point.
+
+### Decision
+Adopt a deterministic runtime procedural level generator in `src/core/level_generator.gd` (pure `RefCounted` inside `src/core/`), arbitrary `W × H` `shape_mask` support (`ShapeDefinition`, `BoardShapes`), `PackedInt64Array` bitmask raychecks (`BoardState`), and a dual-mode Home flow (`Infinite` vs. `Shapes (10×10)`):
+- **Isolated Seeded RNG & Stable Hash:** Each generated board uses an isolated `RandomNumberGenerator.new()`. Shape seeds combine an explicit deterministic FNV-1a integer hash of `shape_id`, `puzzle_index`, and retry salt (zero reliance on `String.hash()`).
+- **`PackedInt64Array` Bitmasks & Void = Open Air:** `BoardState` uses `_row_masks` and `_col_masks` for `O(1)` ray validation when `width <= 63 and height <= 63` (with automatic linear scan fallback above 63). Void cells stay `0` in masks and block/allow rays naturally across notches or inner rings ("Void = Open Air"); `load_level()` rejects arrows placed on non-playable mask cells.
+- **Deterministic Solvability & Coverage:** Levels are constructed via reverse-placement with dependency-chain scoring and verified with `BoardState` greedy peeling (`get_hint_arrow_id()` until `is_cleared()`). Infinite levels scale `5×5` → `6×6` → `7×7` → `8×8` → `7×9` → `9×9` → `8×10` → `10×10`; all 6 `10×10` zero-orphan shapes target `>= 65%` playable coverage.
+- **Home Flow & `[shapes]` Persistence:** App boots into `HomeView` (`GameState.HOME` / `SHAPE_SELECT`) with per-shape level/cleared counts persisted in `SaveManager` (`[shapes]` section).
+
+### Alternatives Considered
+- Extending `tools/generate_levels.py` to pre-generate static JSON files (`ADR-007`) — rejected because it limits total replayable content, bloats bundles, and makes themed silhouette packs cumbersome to maintain.
+
+### Rationale
+A deterministic, pure-GDScript generator with `shape_mask` bitmask validation enables unlimited Infinite and Shape puzzles with zero bundle bloat, clean cross-void mechanics, exact seed reproducibility, and headless testability.
+
+### Consequences
+- `src/core/level_generator.gd`, `src/core/shape_definition.gd`, and `src/core/board_shapes.gd` remain 100% pure `RefCounted` (zero `Node`, `SceneTree`, `Input`, or UI dependencies) and pass deterministic solvability tests for Infinite `1..40` and all 6 shapes in `tools/run_tests.gd`.
+- `BoardView` renders cell tiles and grid dots exclusively on playable cells (`is_cell_playable(cell)`), keeping silhouette voids cleanly open against the backdrop.
+- `GameController` manages `HOME`, `SHAPE_SELECT`, and gameplay Back-navigation routes without duplicating safe-area or quit handling.
+
+### Supersedes
+- `ADR-007` (legacy `data/levels/` JSONs remain purely as regression test fixtures).
+
+---
+
+## ADR-015 — Heart-Loss-Only Vibration, Home Settings Modal & Grids Mode (`5×5`–`64×64`)
+
+**Status:** Accepted & Implemented  
+**Date:** 2026-12-24
+
+### Context
+Repeated buzzes on every valid escape tap fatiguing rapid chaining, players needed direct access on the Home screen to toggle **Sound** and **Vibration**, and larger square/rectangular boards (`16×16` through `64×64`) needed dedicated preset + custom selection alongside zoomed touch navigation.
+
+### Decision
+- **Heart-Loss-Only Vibration:** Remove `HAPTIC_ESCAPE_MS` buzz on valid escapes completely; trigger handheld vibration (`HAPTIC_BLOCKED_MS = 45 ms`) strictly when a heart is lost on a blocked tap, gated by `SaveManager.haptics_enabled`.
+- **Home Settings Dialog:** Expose a top-right gear button on `HomeView` opening `%SettingsPopup` (`UIStyles` card, dimmed scrim, Android Back / Close button dismissal), binding **Sound** (`SaveManager.sound_enabled`) and **Vibration** (`SaveManager.haptics_enabled`) directly without duplicating persistence keys.
+- **Grids Mode (`GridPresets` & `generate_grid_level`):** Add Home **Grids** mode with 5 presets (`9×9 Easy`, `16×16 Hard`, `32×32 Pro`, `48×48 Extreme`, `64×64 God`) plus inline-validated `5–64` Custom Width/Height launch. `BoardState` and `LevelGenerator` support plain row-major 1D indexing with O(1) row/column extreme tracking up to `64×64`; grids `>= 400` cells generate off the main thread (`WorkerThreadPool` + `"Generating..."` overlay).
+- **Large-Board Navigation (`BoardView`):** When a grid exceeds comfortable static thumb scale (`_cell_size < 46 px` or `max(w, h) >= 15`), enable smooth pinch-to-zoom and single-finger drag-to-pan (distinguishing tap vs. drag via `PAN_DEADZONE_PX`, blocking taps during multi-touch pinch until all fingers release).
+
+### Consequences
+- Players never lose hearts accidentally while pinching or dragging large grids, nor feel repetitive haptic buzzes during smooth chains.
+- Zero UI/Node dependencies leak into `src/core/` (`GridPresets`, `BoardState`, `LevelGenerator`).
 
 ---
 
@@ -250,9 +301,9 @@ These items are intentionally unresolved. Agents must not silently assume an ans
 | :--- | :--- | :--- |
 | P-001 | Privacy Policy hosting URL for Play Console | Publish static HTML on GitHub Pages under `SimplifiedDroid/Rocket_Ruin` |
 | P-002 | Whether to add **Undo** alongside Restart | Evaluate tester feedback during Closed Testing (`v1.0.1`–`v1.0.2`) |
-| P-003 | Exact piece visual upgrade in Sub-Phase 2.3 (stylized rocket heads vs geometric rune arrows) | Review prototype mockups before finalizing Sub-Phase 2.3 |
-| P-004 | Strict `open_at_start` caps for Levels 50–100 | Playtest Tiers 4–5 during Sub-Phase 2.4 tuning |
-| P-005 | Firebase Crashlytics/Analytics timing | Decide in Sub-Phase 2.5 (before or after Production Access approval) |
+| P-003 | Exact piece visual upgrade in Phase 1 / Sub-Phase 2.3 | Delivered in Phase 1 (2.3) via rocket-chevron noses, `#42DFFF` runes, and sparks; validate on device |
+| P-004 | Strict `open_at_start` caps for high-tier levels (`50+`) | Tune `LevelGenerator` difficulty curves during Phase 2 headless & playtest validation |
+| P-005 | Firebase Crashlytics/Analytics timing | Decide in Phase 4 (Pre-launch QA) before Play Store `v1.1.0` Production submission |
 | P-006 | `armeabi-v7a` 32-bit Android support | Check tester device compatibility feedback; keep `arm64-v8a`-only unless needed |
 | P-007 | Post-launch monetization provider & model | Defer until after `v1.1.0` Production launch and player retention metrics |
 

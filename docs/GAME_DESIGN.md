@@ -50,12 +50,13 @@ Designed for one-handed portrait Android play across tall (`20:9`–`21:9`), sta
 ---
 
 ## 3. Core Screen Composition
-
+- **Home Screen (`HomeView`):** Boots cleanly into **Rocket Ruin** with a top-right **Settings** gear button (opening the Sound/Vibration modal) and three primary mode cards: **Infinite** (shows current saved level), **Shapes (10×10)** (opens the scrollable 2-column Shape Picker with live `_draw()` mini-silhouette previews and cleared counts), and **Grids** (5 fixed difficulty presets `9×9`–`64×64` plus validated `Custom` `5–64` width/height play).
 ### 3.1 Portrait Gameplay Layout
-- **Top HUD Bar:** Level indicator (`Level N`), 3 heart indicators, and (Phase 2.4+) **Level Select** and **Settings** triggers—dynamically inset below `DisplayServer.get_display_safe_area()`.
+Includes `%TopBar` (**Home** button + `Level N` / `<Shape Name> #N` / `W×H #N` + vector `HeartsView`), centered `%BoardRoot` (rendering individual stone tiles and rune dots only on playable cells when masked, with smooth pinch-to-zoom and single-finger drag-to-pan on boards larger than comfortable static thumb scale `16×16`–`64×64`), and thumb-friendly `%BottomBar` (**Restart** + **Hint**).
+- **Top HUD Bar:** Level indicator (`Level N`), 3 heart indicators, and (Phase 3+) **Level Select** and **Settings** triggers—dynamically inset below `DisplayServer.get_display_safe_area()`.
 - **Center Board Area (`BoardRoot`):** Centered square `N × N` grid scaled dynamically to available width/height so `5×5` through `9×9` boards never clip or overlap the HUD.
 - **Bottom Action Bar (Sub-Phase 2.2+):** Compact, thumb-friendly **Restart** and **Hint** buttons positioned cleanly above Android bottom gesture insets.
-- **Modal Overlays:** Styled `ResultPopup` (Level Cleared / Out of Hearts / All Levels Cleared), Android Back Quit/Pause confirmation (Sub-Phase 2.1), Settings modal, and Level Select grid (Sub-Phase 2.4).
+- **Modal Overlays:** Styled `ResultPopup` (Level Cleared / Out of Hearts / All Levels Cleared), Android Back Quit/Pause confirmation (Sub-Phase 2.1), Settings modal, and infinite/paginated Level Select grid (Phase 3).
 
 ### 3.2 Shared HUD Rules
 Keep the HUD uncluttered and scannable:
@@ -67,13 +68,13 @@ Keep the HUD uncluttered and scannable:
 
 ## 4. Core Gameplay Loop
 
-1. The game loads the player's current level (`SaveManager` in Sub-Phase 2.1+; Level 1 in `v1.0.0`) from `data/levels/level_%03d.json`.
+1. The game loads the player's current level (`SaveManager` in Sub-Phase 2.1+; via `LevelLoader` in `v1.0.0`, switching to `LevelGenerator` in Phase 2 per `ADR-014`).
 2. The player studies the `N × N` grid and identifies a piece whose forward path to the board edge is unobstructed.
 3. The player taps a piece on the board.
 4. `BoardState` checks every cell along the straight ray from `head + direction` to the board boundary.
-5. **If blocked:** The piece stays in place, flashes red (`ERROR_COLOR`), plays a short bump-out/bump-back tween, triggers heavier haptic feedback (`45 ms`), plays a soft thud SFX (Sub-Phase 2.3), and deducts 1 heart.
+5. **If blocked:** The piece stays in place, flashes red (`ERROR_COLOR`), plays a short bump-out/bump-back tween, triggers heart-loss haptic feedback (`45 ms`), plays a soft thud SFX (Sub-Phase 2.3), and deducts 1 heart.
    - If hearts reach `0`, board input locks and the **Out of Hearts** popup offers an instant **Retry**.
-6. **If clear:** `BoardState` removes the piece immediately, `BoardView` animates the piece sliding smoothly along its cell track off the board, triggers light haptic feedback (`15 ms`), and plays a pitch-ramping escape SFX (Sub-Phase 2.3).
+6. **If clear:** `BoardState` removes the piece immediately, `BoardView` animates the piece sliding smoothly along its cell track off the board (with zero haptic buzz; vibration triggers only on heart loss), and plays a pitch-ramping escape SFX (Sub-Phase 2.3).
    - Because occupancy updates immediately, fast players can chain taps on newly freed pieces without waiting for off-screen travel to finish.
 7. When all pieces are cleared (`BoardState.is_cleared()`), progress and best hearts are saved (`SaveManager`), board input locks briefly for the clear beat, and the **Level Cleared** popup advances the player to the next level.
 
@@ -117,20 +118,19 @@ A piece can escape if and only if every grid cell starting at `head + dir` and s
 ### Restart (Sub-Phase 2.2)
 - Immediately reloads the current level cleanly with full hearts and fresh board state, cancelling any active animations safely.
 
-### Settings (Sub-Phase 2.1 / 2.4)
-- **Sound** toggle (persisted).
-- **Haptics** toggle (persisted).
-- **Reduced Motion** toggle (reduces particle/bump intensity, persisted).
-- **Reset Progress** with explicit two-step confirmation.
+### Settings (Home Screen Modal)
+Accessible from the Home screen gear button, backed directly by `SaveManager`:
+- **Sound** toggle (`SaveManager.sound_enabled` → `AudioManager`).
+- **Vibration** toggle (`SaveManager.haptics_enabled` — gates heart-loss vibration).
 
 ---
 
 ## 7. Level Structure & Progression
 
-### 7.1 Data-Driven JSON Levels
-All levels live in `data/levels/level_%03d.json`, generated offline by `tools/generate_levels.py` using deterministic seeds and verified via `verify_solvable()`.
+### 7.1 Deterministic Runtime Procedural Levels (`ADR-014`)
+Starting in Phase 2 of the remaining Phase 2 roadmap, levels are generated deterministically at runtime by `src/core/level_generator.gd` using a seeded RNG per level number and verified solvable via `BoardState` before play (superseding the `v1.0.0` offline JSON files in `data/levels/` per `ADR-014`). No hardcoded or pre-generated JSON level files are required.
 
-### 7.2 Current Content (`v1.0.0` — 20 Levels)
+### 7.2 Historical Baseline (`v1.0.0` — 20 Offline JSON Levels)
 | Levels | Grid Size | Max Piece Length | Purpose |
 | :--- | :--- | :--- | :--- |
 | 001 – 003 | `5×5` | 3 | Onboarding & immediate pattern recognition |
@@ -138,14 +138,17 @@ All levels live in `data/levels/level_%03d.json`, generated offline by `tools/ge
 | 009 – 014 | `7×7` | 5 | Multi-step dependency chains |
 | 015 – 020 | `8×8` | 6 | Dense boards & careful sequencing |
 
-### 7.3 Target Content (Sub-Phase 2.4 — 100 Levels)
+### 7.3 Current Progression (Infinite, `10×10` Shapes, and `9×9`–`64×64` Grids)
+- **Infinite Mode:** Deterministic procedural levels scaling `5×5` → `6×6` → `7×7` → `8×8` → portrait `7×9` → `9×9` → portrait `8×10` → `10×10`.
+- **Shapes (`10×10`) Mode:** 6 curated zero-orphan ruin silhouettes (`Heart`, `Rocket`, `Diamond`, `Cross`, `Ring`, `Hourglass`), playable continuously via per-shape puzzle indices (`#1`, `#2`, ...) under **Void = Open Air** rules (empty cutouts/notches are transparent open air; pieces on opposite lobes block until cleared).
+- **Grids Mode:** 5 fixed presets (`9×9 Easy`, `16×16 Hard`, `32×32 Pro`, `48×48 Extreme`, `64×64 God`) plus validated **Custom** `5–64` width/height boards (`GridPresets`). Large grids (`>= 15` / below static thumb scale) support smooth pinch-to-zoom and drag-to-pan with multi-touch heart-loss protection.
 | Tier | Levels | Grid Size | Max Piece Length | Difficulty Focus |
 | :--- | :--- | :--- | :--- | :--- |
-| Tier 1 — Ruins Gate | 001 – 010 | `5×5` | 3 | Clean onboarding, 3–5 open starts |
+| Tier 1 — Ruins Gate | 001 – 010 | `5×5` | 3 | Clean onboarding, forgiving open starts |
 | Tier 2 — Stone Courtyard | 011 – 030 | `6×6` | 4 | Layered blocking & turns |
-| Tier 3 — Sunken Vault | 031 – 060 | `7×7` | 5 | Tighter `open_at_start` (2–4), chain unlocks |
+| Tier 3 — Sunken Vault | 031 – 060 | `7×7` | 5 | Tighter open starts, chain unlocks |
 | Tier 4 — Sky Spire | 061 – 085 | `8×8` | 6 | Dense grids with long winding pieces |
-| Tier 5 — Ancient Core | 086 – 100 | `9×9` | 6–7 | Expert sequencing (1–3 open starts) |
+| Tier 5 — Ancient Core | 086+ (Infinite) | `9×9` (Cap) | 6–7 | Expert sequencing on capped `9×9` boards via paginated Level Select |
 
 ---
 
@@ -181,7 +184,7 @@ Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Pl
 - **Blocked Thud:** Short, muted low-end tap—informative, never jarring.
 - **Level Clear Chime:** Brief, warm ascending chord.
 - **UI Click:** Crisp tactile tick for Restart, Hint, and modal buttons.
-- **Haptics:** `15 ms` escape tap, `45 ms` blocked bump (respects Haptics toggle).
+- **Haptics (Heart-Loss-Only Policy):** Zero vibration on valid escapes; triggers `45 ms` (`HAPTIC_BLOCKED_MS`) **only** when the player loses a heart on a blocked tap (respects `SaveManager.haptics_enabled`).
 
 ---
 
@@ -208,7 +211,7 @@ Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Pl
 4. Hint always highlights a valid escapable piece; Restart cleanly resets the level.
 5. Multi-touch taps never double-deduct hearts or corrupt board state.
 6. Audio SFX (with streak pitch ramping), vector hearts, styled popup cards, and the Rocket Ruin visual theme run at a stable 60 FPS on Android.
-7. All 100 JSON levels pass `verify_solvable()` and are navigable via Level Select.
+7. Deterministic runtime level generation (`src/core/level_generator.gd`, capped at `9×9`) guarantees solvability and powers infinite/paginated Level Select (`ADR-014`).
 8. Zero GDScript parse errors, zero Pre-launch report crashes on Google Play Console, and clean Git repository hygiene.
 
 ---
@@ -217,7 +220,7 @@ Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Pl
 - Online accounts, leaderboards, or multiplayer.
 - Ad networks, in-app purchases, or cosmetic shops.
 - 3D physics engines or landscape split-screen modes.
-- Runtime procedural level generation inside GDScript (generation remains offline in `tools/generate_levels.py`).
+- Static pre-generated or hardcoded JSON level packs once `src/core/level_generator.gd` (`ADR-014`) lands.
 
 ---
 
