@@ -46,6 +46,7 @@ func _run_all_tests() -> void:
 	_run_test("GridPresets: 5 presets & custom validation/clamping (5..64)", _test_grid_presets_and_custom_validation)
 	_run_test("SaveManager: sound & vibration toggle persistence + heart-loss-only haptics", _test_save_manager_sound_and_vibration)
 	_run_test("LevelGenerator: 9x9..64x64 Grids solvability & generation timing", _test_level_generator_grids_and_benchmark)
+	_run_test("LevelGenerator: five-tier distribution, caps & seed variety", _test_level_generator_length_distribution)
 	_run_test("BoardView & HomeView: pinch/pan navigation, deadzone & Grids UI validation", _test_board_view_navigation_and_grids_ui)
 	_run_test("Goal 4 Integration: AudioManager autoload, HeartsView, EscapeSparksPool & UIStyles", _test_goal4_autoload_and_fx_wiring)
 	_run_test("Goal 6: InfiniteProgression tiers, SaveManager migration & per-mode clears", _test_infinite_progression_and_save_migration)
@@ -1137,6 +1138,204 @@ func _test_level_generator_grids_and_benchmark() -> void:
 	print("  [BENCH] 10x20 custom: gen=%.2f ms, arrows=%d" % [rect_ms, rect_lvl.arrows.size()])
 
 
+func _test_level_generator_length_distribution() -> void:
+	var gen_a: LevelGenerator = LevelGenerator.new()
+	var gen_b: LevelGenerator = LevelGenerator.new()
+	var saw_9x9_large_arrow: bool = false
+	var saw_9x9_without_very_long: bool = false
+	_assert_eq_int(
+		LevelGenerator.classify_length_tier(3),
+		LevelGenerator.LengthTier.VERY_SHORT,
+		"length 3 classifies Very Short"
+	)
+	_assert_eq_int(LevelGenerator.classify_length_tier(4), LevelGenerator.LengthTier.SHORT, "length 4 classifies Short")
+	_assert_eq_int(LevelGenerator.classify_length_tier(7), LevelGenerator.LengthTier.MEDIUM, "length 7 classifies Medium")
+	_assert_eq_int(LevelGenerator.classify_length_tier(13), LevelGenerator.LengthTier.LONG, "length 13 classifies Long")
+	_assert_eq_int(LevelGenerator.classify_length_tier(23), LevelGenerator.LengthTier.VERY_LONG, "length 23 classifies Very Long")
+	_assert_eq_int(LevelGenerator.classify_length_tier(30, true), LevelGenerator.LengthTier.LONG, "large-grid length 30 classifies Long")
+	_assert_eq_int(LevelGenerator.classify_length_tier(60, true), LevelGenerator.LengthTier.VERY_LONG, "large-grid length 60 classifies Very Long")
+
+	for sz: int in [5, 6, 7, 8]:
+		for seed_index: int in range(1, 21):
+			var start_usec: int = Time.get_ticks_usec()
+			var level_a: LevelData = gen_a.generate_grid_level(sz, sz, seed_index)
+			var elapsed_ms: float = float(Time.get_ticks_usec() - start_usec) / 1000.0
+			var level_b: LevelData = gen_b.generate_grid_level(sz, sz, seed_index)
+			_assert_level_equal(level_a, level_b, "grid %dx%d seed %d deterministic" % [sz, sz, seed_index])
+			var stats: Dictionary = _assert_generated_distribution(
+				level_a,
+				"grid %dx%d seed %d" % [sz, sz, seed_index]
+			)
+			if sz == 5 and seed_index == 1:
+				_print_length_distribution("5x5", stats, elapsed_ms)
+
+	for level_number: int in range(1, 26):
+		var infinite_a: LevelData = gen_a.generate_infinite_level(level_number)
+		var infinite_b: LevelData = gen_b.generate_infinite_level(level_number)
+		_assert_level_equal(infinite_a, infinite_b, "Infinite level %d deterministic" % level_number)
+		_assert_generated_distribution(infinite_a, "Infinite level %d" % level_number)
+
+	for level_number: int in range(26, 46):
+		var start_usec: int = Time.get_ticks_usec()
+		var infinite_a: LevelData = gen_a.generate_infinite_level(level_number)
+		var elapsed_ms: float = float(Time.get_ticks_usec() - start_usec) / 1000.0
+		var infinite_b: LevelData = gen_b.generate_infinite_level(level_number)
+		_assert_level_equal(infinite_a, infinite_b, "9x9 Infinite seed %d deterministic" % level_number)
+		var stats: Dictionary = _assert_generated_distribution(
+			infinite_a,
+			"9x9 Infinite seed %d" % level_number
+		)
+		var counts: Array[int] = stats["tier_counts"]
+		if counts[LevelGenerator.LengthTier.LONG] > 0 or counts[LevelGenerator.LengthTier.VERY_LONG] > 0:
+			saw_9x9_large_arrow = true
+		if counts[LevelGenerator.LengthTier.VERY_LONG] == 0:
+			saw_9x9_without_very_long = true
+		if level_number == 26:
+			_print_length_distribution("9x9", stats, elapsed_ms)
+
+	for shape: ShapeDefinition in BoardShapes.get_all_shapes():
+		for puzzle_index: int in range(1, 21):
+			var start_usec: int = Time.get_ticks_usec()
+			var shape_a: LevelData = gen_a.generate_shape_level(shape, puzzle_index)
+			var elapsed_ms: float = float(Time.get_ticks_usec() - start_usec) / 1000.0
+			var shape_b: LevelData = gen_b.generate_shape_level(shape, puzzle_index)
+			_assert_level_equal(
+				shape_a,
+				shape_b,
+				"Shape %s seed %d deterministic" % [shape.id, puzzle_index]
+			)
+			var stats: Dictionary = _assert_generated_distribution(
+				shape_a,
+				"Shape %s seed %d" % [shape.id, puzzle_index]
+			)
+			if shape.id == "heart" and puzzle_index == 1:
+				_print_length_distribution("Heart (10x10)", stats, elapsed_ms)
+
+	for sz: int in [16, 32, 48, 64]:
+		for seed_index: int in range(1, 21):
+			var start_usec: int = Time.get_ticks_usec()
+			var grid_a: LevelData = gen_a.generate_grid_level(sz, sz, seed_index)
+			var elapsed_ms: float = float(Time.get_ticks_usec() - start_usec) / 1000.0
+			var grid_b: LevelData = gen_b.generate_grid_level(sz, sz, seed_index)
+			_assert_level_equal(grid_a, grid_b, "grid %dx%d seed %d deterministic" % [sz, sz, seed_index])
+			var stats: Dictionary = _assert_generated_distribution(
+				grid_a,
+				"grid %dx%d seed %d" % [sz, sz, seed_index]
+			)
+			if seed_index == 1 and (sz == 16 or sz == 32 or sz == 64):
+				_print_length_distribution("%dx%d" % [sz, sz], stats, elapsed_ms)
+
+	_assert_eq_bool(saw_9x9_large_arrow, true, "20 consecutive 9x9 seeds include optional large arrows")
+	_assert_eq_bool(saw_9x9_without_very_long, true, "9x9 seeds do not force a Very Long arrow on every board")
+
+
+func _assert_generated_distribution(level: LevelData, context: String) -> Dictionary:
+	var active_cells: int = level.shape_mask.size()
+	if level.shape_mask.is_empty():
+		active_cells = level.width * level.height
+	else:
+		active_cells = ShapeMasks.count_active_cells(level.shape_mask)
+	var tier_counts: Array[int] = [0, 0, 0, 0, 0]
+	var large_cells: int = 0
+	var is_large_grid: bool = level.width >= 32 or level.height >= 32
+	var hero_cap_ratio: float = 0.15 if level.width >= 16 and level.height >= 16 else 0.28
+	for arrow: ArrowData in level.arrows:
+		var tier: int = LevelGenerator.classify_length_tier(arrow.cells.size(), is_large_grid)
+		_assert_true(tier >= 0, "%s arrow %d belongs to one of the five length tiers" % [context, arrow.id])
+		if tier < 0:
+			continue
+		tier_counts[tier] += 1
+		if tier == LevelGenerator.LengthTier.LONG or tier == LevelGenerator.LengthTier.VERY_LONG:
+			large_cells += arrow.cells.size()
+		if tier == LevelGenerator.LengthTier.VERY_LONG:
+			_assert_true(
+				float(arrow.cells.size()) <= float(active_cells) * hero_cap_ratio,
+				"%s arrow %d stays under the Very Long hero cap" % [context, arrow.id]
+			)
+		for cell: Vector2i in arrow.cells:
+			_assert_eq_bool(level.is_cell_playable(cell), true, "%s arrow %d never leaks into void" % [context, arrow.id])
+
+	var min_required: int = 2 if active_cells > 36 else 1
+	_assert_true(
+		tier_counts[LevelGenerator.LengthTier.SHORT] >= min_required,
+		"%s has at least %d Short arrows" % [context, min_required]
+	)
+	_assert_true(
+		tier_counts[LevelGenerator.LengthTier.MEDIUM] >= min_required,
+		"%s has at least %d Medium arrows" % [context, min_required]
+	)
+	_assert_true(
+		float(large_cells) <= float(active_cells) * 0.42,
+		"%s Long + Very Long arrows stay within the 42%% placement budget" % context
+	)
+	_assert_true(
+		float(large_cells) <= float(active_cells) * 0.50,
+		"%s large arrows consume at most 50%% of active cells" % context
+	)
+	if level.width <= 6 and level.height <= 6:
+		_assert_eq_int(
+			tier_counts[LevelGenerator.LengthTier.LONG] + tier_counts[LevelGenerator.LengthTier.VERY_LONG],
+			0,
+			"%s onboarding board has no large arrows" % context
+		)
+	elif level.width <= 8 and level.height <= 8:
+		_assert_eq_int(
+			tier_counts[LevelGenerator.LengthTier.VERY_LONG],
+			0,
+			"%s 7x7-8x8 board has no Very Long arrows" % context
+		)
+		_assert_true(
+			tier_counts[LevelGenerator.LengthTier.LONG] <= 2,
+			"%s 7x7-8x8 board has at most two Long arrows" % context
+		)
+	elif level.width >= 9 and level.height >= 9 and level.width < 16 and level.height < 16:
+		_assert_true(
+			tier_counts[LevelGenerator.LengthTier.LONG] <= 2,
+			"%s master-size board has at most two Long arrows" % context
+		)
+		_assert_true(
+			tier_counts[LevelGenerator.LengthTier.VERY_LONG] <= 1,
+			"%s master-size board has at most one Very Long arrow" % context
+		)
+	elif level.width >= 16 and level.height >= 16:
+		_assert_true(
+			tier_counts[LevelGenerator.LengthTier.VERY_LONG] <= 4,
+			"%s large grid has at most four Very Long hero arrows" % context
+		)
+
+	var board: BoardState = BoardState.new()
+	board.load_level(level)
+	_assert_eq_int(board.get_remaining_count(), level.arrows.size(), "%s has no invalid or void-leaking arrows" % context)
+	_assert_no_self_blocking(level, context)
+	_assert_eq_bool(_peel_level_solvable(level), true, "%s remains solvable via BoardState" % context)
+
+	return {
+		"tier_counts": tier_counts,
+		"fill": float(_measure_level_stats(level, active_cells)["fill"]),
+	}
+
+
+func _print_length_distribution(
+	label: String,
+	stats: Dictionary,
+	elapsed_ms: float
+) -> void:
+	var counts: Array[int] = stats["tier_counts"]
+	print(
+		"  [DIST] %s VS/S/M/L/VL=%d/%d/%d/%d/%d fill=%.1f%% time=%.2f ms"
+		% [
+			label,
+			counts[LevelGenerator.LengthTier.VERY_SHORT],
+			counts[LevelGenerator.LengthTier.SHORT],
+			counts[LevelGenerator.LengthTier.MEDIUM],
+			counts[LevelGenerator.LengthTier.LONG],
+			counts[LevelGenerator.LengthTier.VERY_LONG],
+			float(stats["fill"]) * 100.0,
+			elapsed_ms,
+		]
+	)
+
+
 func _test_board_view_navigation_and_grids_ui() -> void:
 	var gen: LevelGenerator = LevelGenerator.new()
 	var level_32: LevelData = gen.generate_grid_level(32, 32, 1)
@@ -1553,9 +1752,8 @@ func _test_goal9_serpentine_maze_arrows() -> void:
 	var inf_26: LevelData = gen.generate_infinite_level(26)
 	var inf_ms: float = float(Time.get_ticks_usec() - t_inf_start) / 1000.0
 	var inf_stats: Dictionary = _measure_level_stats(inf_26, inf_26.width * inf_26.height)
-	_assert_true(int(inf_stats["max_len"]) >= 12, "9x9 Infinite L26 max_len >= 12 (got %d)" % int(inf_stats["max_len"]))
-	_assert_true(float(inf_stats["avg_len"]) >= 5.0, "9x9 Infinite L26 avg_len >= 5.0 (got %.2f)" % float(inf_stats["avg_len"]))
 	_assert_true(float(inf_stats["fill"]) >= 0.78, "9x9 Infinite L26 fill >= 78%% (got %.1f%%)" % (float(inf_stats["fill"]) * 100.0))
+	_assert_generated_distribution(inf_26, "9x9 Infinite L26")
 	_assert_no_self_blocking(inf_26, "9x9 Infinite L26")
 	_assert_eq_bool(_peel_level_solvable(inf_26), true, "9x9 Infinite L26 solvable")
 	print("  [SERP] Infinite L26 (9x9): max_len=%d, avg=%.2f, fill=%.1f%%, time=%.2f ms" % [
@@ -1578,11 +1776,8 @@ func _test_goal9_serpentine_maze_arrows() -> void:
 		var g_ms: float = float(Time.get_ticks_usec() - t_g) / 1000.0
 		var g_stats: Dictionary = _measure_level_stats(g_lvl, sz * sz)
 		if sz == 9:
-			_assert_true(int(g_stats["max_len"]) >= 12, "Grid 9x9 max_len >= 12 (got %d)" % int(g_stats["max_len"]))
-			_assert_true(float(g_stats["avg_len"]) >= 5.0, "Grid 9x9 avg_len >= 5.0 (got %.2f)" % float(g_stats["avg_len"]))
 			_assert_true(float(g_stats["fill"]) >= 0.78, "Grid 9x9 fill >= 78%% (got %.1f%%)" % (float(g_stats["fill"]) * 100.0))
-		else:
-			_assert_true(int(g_stats["max_len"]) >= 20, "Grid %dx%d max_len >= 20 (got %d)" % [sz, sz, int(g_stats["max_len"])])
+		_assert_generated_distribution(g_lvl, "Grid %dx%d" % [sz, sz])
 		_assert_no_self_blocking(g_lvl, "Grid %dx%d" % [sz, sz])
 		_assert_eq_bool(_peel_level_solvable(g_lvl), true, "Grid %dx%d solvable" % [sz, sz])
 		print("  [SERP] Grid %dx%d: max_len=%d, avg=%.2f, fill=%.1f%%, time=%.2f ms" % [

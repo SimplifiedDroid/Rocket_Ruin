@@ -8,6 +8,28 @@ const LARGE_GRID_MIN_COVERAGE: float = 0.65
 const MAX_RETRY_SALTS: int = 24
 const LARGE_GRID_MAX_RETRY_SALTS: int = 4
 
+enum LengthTier {
+	VERY_SHORT,
+	SHORT,
+	MEDIUM,
+	LONG,
+	VERY_LONG,
+}
+
+const VERY_SHORT_MIN_LENGTH: int = 2
+const VERY_SHORT_MAX_LENGTH: int = 3
+const SHORT_MIN_LENGTH: int = 4
+const SHORT_MAX_LENGTH: int = 6
+const MEDIUM_MIN_LENGTH: int = 7
+const MEDIUM_MAX_LENGTH: int = 12
+const LONG_MIN_LENGTH: int = 13
+const LONG_MAX_LENGTH: int = 22
+const LARGE_GRID_LONG_MAX_LENGTH: int = 30
+const VERY_LONG_MIN_LENGTH: int = 23
+const VERY_LONG_MAX_LENGTH: int = 36
+const LARGE_GRID_VERY_LONG_MAX_LENGTH: int = 60
+const LARGE_ARROW_CELL_BUDGET_RATIO: float = 0.42
+
 const DIR_RIGHT: int = 0
 const DIR_LEFT: int = 1
 const DIR_DOWN: int = 2
@@ -30,6 +52,131 @@ static func hash_string_deterministic(text: String) -> int:
 	for byte_val: int in bytes:
 		hash_val = ((hash_val ^ byte_val) * 16777619) & 0x7FFFFFFF
 	return hash_val
+
+
+static func classify_length_tier(length: int, is_large_grid: bool = false) -> int:
+	if length >= VERY_SHORT_MIN_LENGTH and length <= VERY_SHORT_MAX_LENGTH:
+		return LengthTier.VERY_SHORT
+	if length >= SHORT_MIN_LENGTH and length <= SHORT_MAX_LENGTH:
+		return LengthTier.SHORT
+	if length >= MEDIUM_MIN_LENGTH and length <= MEDIUM_MAX_LENGTH:
+		return LengthTier.MEDIUM
+	if length >= LONG_MIN_LENGTH and length <= (LARGE_GRID_LONG_MAX_LENGTH if is_large_grid else LONG_MAX_LENGTH):
+		return LengthTier.LONG
+	if length >= VERY_LONG_MIN_LENGTH and length <= (LARGE_GRID_VERY_LONG_MAX_LENGTH if is_large_grid else VERY_LONG_MAX_LENGTH):
+		return LengthTier.VERY_LONG
+	return -1
+
+
+static func _get_tier_min_length(tier: int) -> int:
+	match tier:
+		LengthTier.VERY_SHORT:
+			return VERY_SHORT_MIN_LENGTH
+		LengthTier.SHORT:
+			return SHORT_MIN_LENGTH
+		LengthTier.MEDIUM:
+			return MEDIUM_MIN_LENGTH
+		LengthTier.LONG:
+			return LONG_MIN_LENGTH
+		LengthTier.VERY_LONG:
+			return VERY_LONG_MIN_LENGTH
+	return VERY_SHORT_MIN_LENGTH
+
+
+func _get_tier_max_length(tier: int, is_large_grid: bool) -> int:
+	match tier:
+		LengthTier.VERY_SHORT:
+			return VERY_SHORT_MAX_LENGTH
+		LengthTier.SHORT:
+			return SHORT_MAX_LENGTH
+		LengthTier.MEDIUM:
+			return MEDIUM_MAX_LENGTH
+		LengthTier.LONG:
+			return LARGE_GRID_LONG_MAX_LENGTH if is_large_grid else LONG_MAX_LENGTH
+		LengthTier.VERY_LONG:
+			return LARGE_GRID_VERY_LONG_MAX_LENGTH if is_large_grid else VERY_LONG_MAX_LENGTH
+	return VERY_SHORT_MAX_LENGTH
+
+
+func _build_tier_schedule(
+	playable_total: int,
+	width: int,
+	height: int,
+	rng: RandomNumberGenerator
+) -> Array[int]:
+	var schedule: Array[int] = []
+	var is_master_board: bool = width >= 9 and height >= 9
+
+	if width >= 16 and height >= 16:
+		var hero_cap: int = int(floor(float(playable_total) * 0.15))
+		var hero_slots: int = 4 if hero_cap >= VERY_LONG_MIN_LENGTH else 0
+		var hero_count: int = rng.randi_range(0, hero_slots)
+		for i: int in range(hero_count):
+			schedule.append(LengthTier.VERY_LONG)
+
+		var scaled_long_cap: int = mini(12, maxi(1, playable_total / 96))
+		var long_count: int = rng.randi_range(0, scaled_long_cap)
+		for i: int in range(long_count):
+			schedule.append(LengthTier.LONG)
+	elif is_master_board:
+		var hero_cap: int = int(floor(float(playable_total) * 0.28))
+		if hero_cap >= VERY_LONG_MIN_LENGTH:
+			var hero_count: int = rng.randi_range(0, 1)
+			for i: int in range(hero_count):
+				schedule.append(LengthTier.VERY_LONG)
+		var long_count: int = rng.randi_range(0, 2)
+		for i: int in range(long_count):
+			schedule.append(LengthTier.LONG)
+	elif width >= 7 and height >= 7:
+		var long_count: int = rng.randi_range(0, 2)
+		for i: int in range(long_count):
+			schedule.append(LengthTier.LONG)
+
+	var min_short: int = 2 if playable_total > 36 else 1
+	var min_medium: int = min_short
+	for i: int in range(min_short):
+		schedule.append(LengthTier.SHORT)
+	for i: int in range(min_medium):
+		schedule.append(LengthTier.MEDIUM)
+
+	var max_slots: int = maxi(schedule.size(), playable_total / 2 + 1)
+	while schedule.size() < max_slots:
+		var roll: float = rng.randf()
+		if roll < 0.40:
+			schedule.append(LengthTier.MEDIUM)
+		elif roll < 0.85:
+			schedule.append(LengthTier.SHORT)
+		else:
+			schedule.append(LengthTier.VERY_SHORT)
+	return schedule
+
+
+func _roll_target_length(
+	tier: int,
+	width: int,
+	height: int,
+	playable_total: int,
+	remaining_large_budget: int,
+	max_len: int,
+	is_gap_fill: bool,
+	rng: RandomNumberGenerator
+) -> int:
+	var is_large_grid: bool = width >= 32 or height >= 32
+	var min_length: int = _get_tier_min_length(tier)
+	var tier_max: int = _get_tier_max_length(tier, is_large_grid)
+	var upper_length: int = mini(tier_max, max_len)
+
+	if is_gap_fill:
+		upper_length = mini(upper_length, 5)
+	if tier == LengthTier.VERY_LONG:
+		var hero_ratio: float = 0.15 if width >= 16 and height >= 16 else 0.28
+		upper_length = mini(upper_length, int(floor(float(playable_total) * hero_ratio)))
+	if tier == LengthTier.LONG or tier == LengthTier.VERY_LONG:
+		upper_length = mini(upper_length, remaining_large_budget)
+
+	if upper_length < min_length:
+		return 0
+	return rng.randi_range(min_length, upper_length)
 
 
 func generate_infinite_level(level_number: int) -> LevelData:
@@ -72,7 +219,7 @@ func generate_shape_level(shape: ShapeDefinition, puzzle_index: int) -> LevelDat
 	var safe_index: int = maxi(1, puzzle_index)
 	var shape_hash: int = hash_string_deterministic(shape.id)
 	var min_len: int = 3
-	var max_len: int = 24 if safe_index <= 2 else 28
+	var max_len: int = VERY_LONG_MAX_LENGTH
 	var target_coverage: float = 0.90
 	var base_seed: int = (shape_hash * 1000003 + safe_index * 2654435761) & 0x7FFFFFFF
 
@@ -99,17 +246,17 @@ func generate_grid_level(p_width: int, p_height: int, seed_index: int = 1) -> Le
 	var area: int = width * height
 
 	var min_len: int = 3
-	var max_len: int = 26
+	var max_len: int = VERY_LONG_MAX_LENGTH
 	var target_coverage: float = 0.91
 	var min_coverage: float = 0.78
-	if area > 1024:
+	if area >= 1024:
 		min_len = 8
-		max_len = 75
+		max_len = LARGE_GRID_VERY_LONG_MAX_LENGTH
 		target_coverage = 0.89
 		min_coverage = 0.74
 	elif area > 144:
 		min_len = 6
-		max_len = 45
+		max_len = VERY_LONG_MAX_LENGTH
 		target_coverage = 0.90
 		min_coverage = 0.76
 
@@ -186,6 +333,8 @@ func _generate_with_retries(
 			shape_id
 		)
 
+		if not _has_valid_length_distribution(candidate_arrows, playable_total, width, height):
+			continue
 		if not _verify_solvable(candidate_level):
 			continue
 
@@ -214,6 +363,32 @@ func _generate_with_retries(
 		output_mask,
 		mode,
 		shape_id
+	)
+
+
+func _has_valid_length_distribution(
+	arrows: Array[ArrowData],
+	playable_total: int,
+	width: int,
+	height: int
+) -> bool:
+	var is_large_grid: bool = width >= 32 or height >= 32
+	var min_required: int = 2 if playable_total > 36 else 1
+	var short_count: int = 0
+	var medium_count: int = 0
+	var large_cells: int = 0
+	for arrow: ArrowData in arrows:
+		var tier: int = classify_length_tier(arrow.cells.size(), is_large_grid)
+		if tier == LengthTier.SHORT:
+			short_count += 1
+		elif tier == LengthTier.MEDIUM:
+			medium_count += 1
+		elif tier == LengthTier.LONG or tier == LengthTier.VERY_LONG:
+			large_cells += arrow.cells.size()
+	return (
+		short_count >= min_required
+		and medium_count >= min_required
+		and float(large_cells) <= float(playable_total) * 0.50
 	)
 
 
@@ -324,13 +499,30 @@ func _attempt_generate(
 	var target_cells: int = mini(playable_total, int(ceil(float(playable_total) * target_coverage)))
 	var cell_cursor: int = 0
 	var max_passes: int = 3
+	var tier_schedule: Array[int] = _build_tier_schedule(playable_total, width, height, rng)
+	var tier_slot: int = 0
+	var large_cell_budget: int = int(floor(float(playable_total) * LARGE_ARROW_CELL_BUDGET_RATIO))
+	var large_cells_used: int = 0
 
 	for pass_idx: int in range(max_passes):
-		var pass_min_len: int = min_len if pass_idx == 0 else 2
-		var pass_max_len: int = max_len if pass_idx == 0 else mini(max_len, 12)
 		if pass_idx > 0:
 			cell_cursor = 0
 		while filled_cells < target_cells and cell_cursor < playable_total:
+			var desired_tier: int
+			if pass_idx == 0:
+				if tier_slot >= tier_schedule.size():
+					break
+				desired_tier = tier_schedule[tier_slot]
+			else:
+				desired_tier = LengthTier.SHORT if rng.randf() < 0.65 else LengthTier.VERY_SHORT
+
+			var remaining_large_budget: int = large_cell_budget - large_cells_used
+			if pass_idx == 0 and desired_tier >= LengthTier.LONG:
+				var tier_minimum: int = _get_tier_min_length(desired_tier)
+				if remaining_large_budget < tier_minimum:
+					tier_slot += 1
+					continue
+
 			var cand_count: int = 0
 			var first_valid_idx: int = playable_total
 
@@ -390,14 +582,18 @@ func _attempt_generate(
 				var dy: int = DIR_DY[dir_id]
 				var neck_idx: int = (hy - dy) * width + (hx - dx)
 
-				# Skew target length toward long serpentine snakes on main pass
-				var want_len: int = pass_max_len
-				if pass_max_len > pass_min_len:
-					var len_roll: float = rng.randf()
-					if len_roll < 0.65:
-						want_len = rng.randi_range(maxi(pass_min_len, (pass_min_len + pass_max_len) / 2), pass_max_len)
-					else:
-						want_len = rng.randi_range(pass_min_len, pass_max_len)
+				var target_len: int = _roll_target_length(
+					desired_tier,
+					width,
+					height,
+					playable_total,
+					remaining_large_budget,
+					max_len,
+					pass_idx > 0,
+					rng
+				)
+				if target_len == 0:
+					continue
 
 				# Step B & C: Head-first reverse growth with O(1) body_stamp + Warnsdorff + Hairpin rhythm
 				cur_stamp += 1
@@ -417,7 +613,7 @@ func _attempt_generate(
 					+ (absf(float(hx - dx) - cx) + absf(float(hy - dy) - cy)) / max_dist
 				)
 
-				while body_len < want_len:
+				while body_len < target_len:
 					var cur_x: int = cur_idx % width
 					var cur_y: int = cur_idx / width
 					var best_step_score: float = -1000000.0
@@ -463,7 +659,7 @@ func _attempt_generate(
 							step_score += 4.0
 						else:
 							# deg == 0: dead-end; avoid early termination unless almost at target length
-							step_score += 2.0 if body_len >= want_len - 2 else -5.0
+							step_score += 2.0 if body_len >= target_len - 2 else -5.0
 
 						# Run-and-Hairpin rhythm (2..5 straight cells then 90-deg turn)
 						if step_dir == prev_step_dir:
@@ -512,7 +708,7 @@ func _attempt_generate(
 					var by: int = cur_idx / width
 					dist_sum += (absf(float(bx) - cx) + absf(float(by) - cy)) / max_dist
 
-				if body_len < pass_min_len:
+				if body_len < _get_tier_min_length(desired_tier):
 					continue
 
 				var mean_dist: float = dist_sum / float(body_len)
@@ -533,6 +729,12 @@ func _attempt_generate(
 
 			if best_len == 0:
 				cell_cursor += 1
+				if cell_cursor >= playable_total:
+					if pass_idx == 0 and tier_slot < tier_schedule.size():
+						tier_slot += 1
+						cell_cursor = 0
+					else:
+						break
 				continue
 
 			var arrow_cells: Array[Vector2i] = []
@@ -550,6 +752,11 @@ func _attempt_generate(
 			arrows.append(arrow)
 			next_id += 1
 			filled_cells += best_len
+			var placed_tier: int = classify_length_tier(best_len, width >= 32 or height >= 32)
+			if placed_tier == LengthTier.LONG or placed_tier == LengthTier.VERY_LONG:
+				large_cells_used += best_len
+			if pass_idx == 0:
+				tier_slot += 1
 
 			var head_cell_idx: int = best_body[0]
 			var rx: int = (head_cell_idx % width) + DIR_DX[best_dir_id]

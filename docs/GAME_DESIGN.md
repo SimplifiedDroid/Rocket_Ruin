@@ -130,6 +130,15 @@ Accessible from the Home screen gear button, backed directly by `SaveManager`:
 ### 7.1 Deterministic Runtime Procedural Levels (`ADR-014` & `ADR-017`)
 Starting in Phase 2 of the remaining Phase 2 roadmap, levels are generated deterministically at runtime by `src/core/level_generator.gd` using a seeded RNG per level number, Head-First Reverse-Growth serpentine maze walks (Warnsdorff tightness + hairpin turns + dependency blocking), and verified solvable via `BoardState` before play (superseding the `v1.0.0` offline JSON files in `data/levels/` per `ADR-014`). No hardcoded or pre-generated JSON level files are required.
 
+### 7.1.1 Procedural Arrow-Length Mix
+Generated boards use five explicit arrow-length tiers: **Very Short** (`2–3` cells), **Short** (`4–6`), **Medium** (`7–12`), **Long** (`13–22`, up to `30` on `32×32`–`64×64` grids), and **Very Long** (`23–36`, up to `60` on `32×32`–`64×64` grids). Every arrow receives a seeded target length before its reverse-growth walk and stops at that target; remaining open cells never extend it beyond its assigned tier.
+
+- `5×5`–`6×6` onboarding boards always include Short and Medium arrows, may include Very Short pins, and never include Long or Very Long arrows.
+- `7×7`–`8×8` boards guarantee Short and Medium arrows, with seeded optional Very Short and `0–2` Long arrows; they have no Very Long arrows.
+- `9×9` boards and `10×10` shape silhouettes guarantee Short and Medium arrows and may seed up to two Long arrows and one Very Long hero snake. The per-hero limit is `28%` of active cells, so on a full `9×9` board (81 cells) the `23`-cell Very Long minimum cannot fit under that cap; those boards correctly use Long as their largest tier.
+- `16×16`–`64×64` grids keep Short and Medium arrows as the majority, with seeded optional Very Long heroes and an area-scaled Long quota. A single hero is capped at `15%` of active cells.
+- Across every size, Long + Very Long arrows are limited to `42%` of active cells during placement; retries reject any candidate exceeding `50%`. Filling leftover pockets uses only `2–5`-cell Very Short or Short arrows. Seeds vary the optional quotas and the weighted bulk mix (about `40%` Medium, `45%` Short, `15%` Very Short), while minimum Short/Medium counts are enforced on every accepted board.
+
 ### 7.2 Historical Baseline (`v1.0.0` — 20 Offline JSON Levels)
 | Levels | Grid Size | Max Piece Length | Purpose |
 | :--- | :--- | :--- | :--- |
