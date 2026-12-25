@@ -279,7 +279,8 @@ E:\Projects\ArrowEscape\arrow-escape\
 ## 12. Input, Safe Area & Responsive Layout
 
 - **Dynamic Board Sizing:** `BoardView._layout(viewport_size)` computes `_cell_size = maxf(1.0, floorf(minf(usable_w / _grid_w, usable_h / _grid_h)))` and centers the grid inside the safe playable rectangle; `BoardView.update_layout(viewport_size)` rescales active `ArrowView` pieces (`ArrowView.update_cell_size`) when the viewport changes.
-- **Safe-Area Insets (Sub-Phase 2.1 / 2.2):** `GameController` converts `DisplayServer.get_display_safe_area()` via `BoardView.compute_safe_insets(safe_area, window_rect, viewport_size, is_mobile)` on startup and `get_viewport().size_changed`, falling back cleanly to `0.0` on desktop when `safe_area` reports monitor usable bounds larger than the preview window, updating `%TopBar` offsets, positioning `%BottomBar` cleanly above the bottom safe inset, and reserving vertical space (`absf(_bottom_bar.offset_top) + GameConfig.BOARD_HUD_GAP`) in `BoardView` (`set_safe_insets`) so notches, `%BottomBar`, and Android 15/16 gesture bars never overlap the board.
+- **Safe-Area Insets (Sub-Phase 2.1 / 2.2 / Goal 7):** `GameController` converts `DisplayServer.get_display_safe_area()` via `BoardView.compute_safe_insets(...)` (delegating to pure `SafeAreaHelper.compute_insets_from_window` / `SafeAreaHelper.compute_margins` in `src/core/safe_area_helper.gd`) on startup and `get_viewport().size_changed`, falling back cleanly to `0.0` on desktop when `safe_area` reports monitor usable bounds larger than the preview window, updating `%TopBar` offsets, positioning `%BottomBar` cleanly above the bottom safe inset, and reserving vertical space (`absf(_bottom_bar.offset_top) + GameConfig.BOARD_HUD_GAP`) in `BoardView` (`set_safe_insets`) so notches, `%BottomBar`, and Android 15/16 gesture bars never overlap the board.
+- **Mobile Battery, 60 FPS & Reduced Motion (Goal 7):** `project.godot` caps `application/run/max_fps=60` while keeping `renderer/rendering_method.mobile="gl_compatibility"` (avoiding `low_processor_usage_mode` on mobile). `GameController._process()` is disabled (`set_process(false)`) whenever no background `WorkerThreadPool` task is active, and `NOTIFICATION_APPLICATION_PAUSED` / `NOTIFICATION_APPLICATION_FOCUS_OUT` flush `SaveManager.save()` immediately. `SaveManager.reduced_motion` is exposed in `%SettingsPopup` and disables `EscapeSparksPool` bursts, `HeartsView` loss recoil, `ArrowView` bump shake, and hint pulsing.
 - **Android Back Navigation:** `GameController` disables auto-quit (`get_tree().set_auto_accept_quit(false)`) and handles `NOTIFICATION_WM_GO_BACK_REQUEST` in `_notification(what)`: Gameplay (`READY` / `LEVEL_CLEARED` / `GAME_OVER`) returns to `HOME` (or `SHAPE_SELECT` in Shapes mode), `SHAPE_SELECT` returns to `HOME`, and `HOME` toggles `%QuitPopup` (`OVERLAY_OPEN`). `NOTIFICATION_WM_CLOSE_REQUEST` calls `get_tree().quit()`.
 
 ---
@@ -295,12 +296,18 @@ schema_version=1
 [progress]
 current_level=1
 highest_unlocked_level=1
+highest_level_reached=1
+infinite_clears=0
 best_hearts={}
 
 [shapes]
 shape_level_by_id={}
 shape_cleared_count_by_id={}
+shapes_cleared={}
 shape_best_hearts_by_id={}
+
+[grids]
+grids_cleared={}
 
 [settings]
 sound_enabled=true
@@ -315,11 +322,13 @@ reduced_motion=false
 
 ---
 
-## 14. Audio, Haptics & Visual Effects (Sub-Phase 2.3)
+## 14. Audio, Haptics & Visual Effects (Sub-Phase 2.3 / Goal 4)
 
-- `AudioManager` pre-allocates `6` `AudioStreamPlayer` nodes and generates 16-bit mono `22050 Hz` `AudioStreamWAV` clips procedurally in memory (escape pop, blocked thud, level clear chime, game over cue, UI click), respecting `SaveManager.sound_enabled`.
+- `AudioManager` runs with `process_mode = Node.PROCESS_MODE_ALWAYS`, pre-allocates `6` `AudioStreamPlayer` nodes, and generates 16-bit mono `22050 Hz` `AudioStreamWAV` clips procedurally in memory (escape pop, blocked thud, level clear chime, game over cue, UI click), reading `SaveManager.sound_enabled` dynamically on every play call.
 - Consecutive valid escapes increment `_streak_count` and raise `pitch_scale` from `1.0` in `0.06` steps up to `1.36`; `play_blocked()`, `reset_streak()`, `play_game_over()`, or `> 1.8 s` elapsed between escapes resets the streak.
-- `CPUParticles2D` bursts spawn at the piece head (`12` particles, `0.35 s` lifetime, `one_shot = true`, `finished -> queue_free`) and are skipped when `SaveManager.reduced_motion` is `true`.
+- `HeartsView` renders custom `_draw()` vector hearts in `%TopBar`, synced with `SaveManager.reduced_motion`.
+- `BoardView` hosts `EscapeSparksPool` (`src/features/fx/escape_sparks_pool.gd`, `8`-slot `CPUParticles2D` ring buffer, `12` particles, `0.35 s` lifetime) in board-transform space so bursts align with escaping heads across zoom/pan states and allocate zero runtime nodes; skipped when `SaveManager.reduced_motion` is `true`.
+- `UIStyles` (`make_popup_card()`, `make_panel_surface()`, `apply_button_theme()`, `apply_button_style()`, `apply_popup_card()`) applies Rocket Ruin dark theme tokens consistently across Home, Grids, Settings, Gameplay HUD, and Popups.
 
 ---
 

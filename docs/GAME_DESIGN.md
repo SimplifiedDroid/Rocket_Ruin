@@ -127,8 +127,8 @@ Accessible from the Home screen gear button, backed directly by `SaveManager`:
 
 ## 7. Level Structure & Progression
 
-### 7.1 Deterministic Runtime Procedural Levels (`ADR-014`)
-Starting in Phase 2 of the remaining Phase 2 roadmap, levels are generated deterministically at runtime by `src/core/level_generator.gd` using a seeded RNG per level number and verified solvable via `BoardState` before play (superseding the `v1.0.0` offline JSON files in `data/levels/` per `ADR-014`). No hardcoded or pre-generated JSON level files are required.
+### 7.1 Deterministic Runtime Procedural Levels (`ADR-014` & `ADR-017`)
+Starting in Phase 2 of the remaining Phase 2 roadmap, levels are generated deterministically at runtime by `src/core/level_generator.gd` using a seeded RNG per level number, Head-First Reverse-Growth serpentine maze walks (Warnsdorff tightness + hairpin turns + dependency blocking), and verified solvable via `BoardState` before play (superseding the `v1.0.0` offline JSON files in `data/levels/` per `ADR-014`). No hardcoded or pre-generated JSON level files are required.
 
 ### 7.2 Historical Baseline (`v1.0.0` — 20 Offline JSON Levels)
 | Levels | Grid Size | Max Piece Length | Purpose |
@@ -138,10 +138,16 @@ Starting in Phase 2 of the remaining Phase 2 roadmap, levels are generated deter
 | 009 – 014 | `7×7` | 5 | Multi-step dependency chains |
 | 015 – 020 | `8×8` | 6 | Dense boards & careful sequencing |
 
-### 7.3 Current Progression (Infinite, `10×10` Shapes, and `9×9`–`64×64` Grids)
-- **Infinite Mode:** Deterministic procedural levels scaling `5×5` → `6×6` → `7×7` → `8×8` → portrait `7×9` → `9×9` → portrait `8×10` → `10×10`.
-- **Shapes (`10×10`) Mode:** 6 curated zero-orphan ruin silhouettes (`Heart`, `Rocket`, `Diamond`, `Cross`, `Ring`, `Hourglass`), playable continuously via per-shape puzzle indices (`#1`, `#2`, ...) under **Void = Open Air** rules (empty cutouts/notches are transparent open air; pieces on opposite lobes block until cleared).
-- **Grids Mode:** 5 fixed presets (`9×9 Easy`, `16×16 Hard`, `32×32 Pro`, `48×48 Extreme`, `64×64 God`) plus validated **Custom** `5–64` width/height boards (`GridPresets`). Large grids (`>= 15` / below static thumb scale) support smooth pinch-to-zoom and drag-to-pan with multi-touch heart-loss protection.
+### 7.3 Current Progression (`InfiniteProgression`, `10×10` Shapes, and `9×9`–`64×64` Grids)
+- **Infinite Mode (`InfiniteProgression`):** Deterministic procedural levels scaling cleanly across 5 tiers:
+  - Levels `1–3` (**Onboarding**): `5×5`
+  - Levels `4–8` (**Warmup**): `6×6`
+  - Levels `9–15` (**Standard**): `7×7`
+  - Levels `16–25` (**Challenging**): `8×8`
+  - Levels `26+` (**Master / Endless**): `9×9` with progressive density/seed variation (`9999+`)
+  - Any unlocked level (`1..highest_level_reached`) can be replayed via the Home **Levels** modal without regressing `highest_level_reached`.
+- **Shapes (`10×10`) Mode:** 6 curated zero-orphan ruin silhouettes (`Heart`, `Rocket`, `Diamond`, `Cross`, `Ring`, `Hourglass`), playable continuously via per-shape puzzle indices (`#1`, `#2`, ...) under **Void = Open Air** rules (empty cutouts/notches are transparent open air; pieces on opposite lobes block until cleared), displaying per-shape clear badges (`Cleared ×N`).
+- **Grids Mode:** 5 fixed presets (`9×9 Easy`, `16×16 Hard`, `32×32 Pro`, `48×48 Extreme`, `64×64 God`) with per-preset clear badges (`Cleared ×N`) plus validated **Custom** `5–64` width/height boards (`GridPresets`). Large grids (`>= 15` / below static thumb scale) support smooth pinch-to-zoom and drag-to-pan with multi-touch heart-loss protection.
 | Tier | Levels | Grid Size | Max Piece Length | Difficulty Focus |
 | :--- | :--- | :--- | :--- | :--- |
 | Tier 1 — Ruins Gate | 001 – 010 | `5×5` | 3 | Clean onboarding, forgiving open starts |

@@ -293,6 +293,39 @@ Repeated buzzes on every valid escape tap fatiguing rapid chaining, players need
 
 ---
 
+## ADR-016 — 60 FPS Battery Cap, Idle-Process Policy, Reduced Motion & `SafeAreaHelper`
+
+**Status:** Accepted & Implemented  
+**Date:** 2026-12-25
+
+### Context
+High-refresh (90 Hz / 120 Hz) Android devices burn unnecessary GPU/battery on a turn-based logic puzzle, `low_processor_usage_mode` is unsupported/flicker-prone on Android, players needed an accessible **Reduced Motion** toggle in Settings, and safe-area inset math needed pure headless unit-test coverage.
+
+### Decision
+- **60 FPS Cap & Idle Process:** Set `application/run/max_fps=60` in `project.godot` while keeping `renderer/rendering_method.mobile="gl_compatibility"`. Keep `GameController._process()` disabled (`set_process(false)`) whenever no `WorkerThreadPool` generation task is running, and flush `SaveManager.save()` on `NOTIFICATION_APPLICATION_PAUSED` and `NOTIFICATION_APPLICATION_FOCUS_OUT`.
+- **Reduced Motion Toggle:** Add `%ReducedMotionToggleButton` to `%SettingsPopup` bound to `SaveManager.reduced_motion`, disabling `EscapeSparksPool` bursts, `HeartsView` recoil tweens, `ArrowView` bump shake, and hint pulsing.
+- **Pure Safe-Area Helper:** Extract `SafeAreaHelper.compute_margins()` and `SafeAreaHelper.compute_insets_from_window()` into `src/core/safe_area_helper.gd` (`RefCounted`) for headless testing across desktop, punch-hole, gesture pill, and tall 20:9 notch scenarios.
+
+---
+
+## ADR-017 — Head-First Reverse-Growth Serpentine Maze Arrows (`LevelGenerator`, `ArrowView`)
+
+**Status:** Accepted & Implemented  
+**Date:** 2026-12-25
+
+### Context
+Short 2–6 cell pieces on `7×7`–`64×64` grids left too much open space and lacked the winding, interlocking maze aesthetic of classic directional-escape puzzles.
+
+### Decision
+- **Head-First Reverse-Growth (`LevelGenerator`):** Select `(head, dir)` with an unobstructed forward ray first, then grow `neck -> tail` using an O(1) `body_stamp` self-ray guard, **Warnsdorff tightness** (preferring `degree == 1` or `2` neighbors to hug borders and existing snakes without leaving 1-cell holes), **run-and-hairpin rhythm** (2–5 straight cells before 90° turns), dependency-blocking bonuses, and safe gap-filling passes.
+- **Tiered Lengths:** `5×5`–`6×6` (`2..10`), `7×7`–`9×9` & `10×10` Shapes (`3..30`), `16×16`–`32×32` (`6..45`), `48×48`–`64×64` (`8..75`).
+- **Crisp Maze Rendering & Normalized Escape Speed (`ArrowView`, `BoardView`):** Sharp 90° mitered `Line2D` corners (`LINE_JOINT_SHARP`, `LINE_CAP_BOX`) with proportional arrowheads, O(1) `_cell_to_arrow` hit-testing, and `sqrt(max_travel)`-normalized escape duration clamped to `0.28s–0.48s`.
+
+### Consequences
+- `7×7`+ boards pack densely (`~85%–95%`) with zero self-blocking and 100% deterministic solvability, while 75-cell snakes on `64×64` boards still escape in `<= 0.48s`.
+
+---
+
 ## Pending Decisions
 
 These items are intentionally unresolved. Agents must not silently assume an answer without user confirmation:

@@ -2,6 +2,7 @@ class_name BoardView
 extends Node2D
 
 signal arrow_tapped(arrow_id: int)
+signal zoom_changed(new_zoom: float)
 
 enum GestureMode {
 	NONE,
@@ -21,6 +22,7 @@ var _bottom_inset: float = GameConfig.BOARD_BOTTOM_INSET
 var _horizontal_inset: float = GameConfig.BOARD_MARGIN_X
 var _viewport_size: Vector2 = Vector2(720.0, 1280.0)
 var _zoom: float = 1.0
+var _last_emitted_zoom: float = 1.0
 var _max_zoom: float = 1.0
 var _pan_offset: Vector2 = Vector2.ZERO
 var _touches: Dictionary[int, Vector2] = {}
@@ -35,22 +37,28 @@ var _mouse_panning: bool = false
 var _mouse_start_pos: Vector2 = Vector2.ZERO
 var _mouse_last_pos: Vector2 = Vector2.ZERO
 var _dots_layer: Node2D = null
+var _sparks_pool: EscapeSparksPool = null
 var _board_style: StyleBoxFlat = null
 var _tile_style: StyleBoxFlat = null
 var _shape_mask: PackedByteArray = PackedByteArray()
+var _cell_to_arrow: PackedInt32Array = PackedInt32Array()
 var _arrow_views: Dictionary[int, ArrowView] = {}
 
 
 func _ready() -> void:
 	_ensure_dots_layer()
+	_ensure_sparks_pool()
 
 
 func build_board(level: LevelData, viewport_size: Vector2) -> void:
 	_ensure_dots_layer()
+	_ensure_sparks_pool()
 	clear_board()
 	_grid_w = level.width
 	_grid_h = level.height
 	_shape_mask = level.shape_mask.duplicate()
+	_cell_to_arrow.resize(_grid_w * _grid_h)
+	_cell_to_arrow.fill(-1)
 	_layout(viewport_size)
 
 	for i: int in range(level.arrows.size()):
@@ -60,6 +68,9 @@ func build_board(level: LevelData, viewport_size: Vector2) -> void:
 		var color: Color = GameConfig.PALETTE[i % GameConfig.PALETTE.size()]
 		view.setup(data, _cell_size, _grid_w, _grid_h, color)
 		_arrow_views[data.id] = view
+		for cell: Vector2i in data.cells:
+			if cell.x >= 0 and cell.y >= 0 and cell.x < _grid_w and cell.y < _grid_h:
+				_cell_to_arrow[cell.y * _grid_w + cell.x] = data.id
 
 	if _dots_layer != null:
 		_dots_layer.queue_redraw()
@@ -74,7 +85,11 @@ func clear_board() -> void:
 	_max_zoom = 1.0
 	_pan_offset = Vector2.ZERO
 	scale = Vector2.ONE
+	if not is_equal_approx(_last_emitted_zoom, 1.0):
+		_last_emitted_zoom = 1.0
+		zoom_changed.emit(1.0)
 	_shape_mask = PackedByteArray()
+	_cell_to_arrow.resize(0)
 	for child: Node in get_children():
 		if child is ArrowView or child is CPUParticles2D:
 			child.queue_free()
@@ -118,6 +133,12 @@ func get_pan_offset() -> Vector2:
 	return _pan_offset
 
 
+func reset_view() -> void:
+	_zoom = 1.0
+	_pan_offset = Vector2.ZERO
+	_apply_transform()
+
+
 func set_zoom_at_screen_pos(target_zoom: float, focus_screen_pos: Vector2) -> void:
 	if not is_navigation_enabled():
 		_zoom = 1.0
@@ -150,34 +171,12 @@ static func compute_safe_insets(
 	viewport_size: Vector2,
 	is_mobile: bool
 ) -> Vector4:
-	if (
-		viewport_size.x <= 0.0
-		or viewport_size.y <= 0.0
-		or window_rect.size.x <= 0
-		or window_rect.size.y <= 0
-		or safe_area.size.x <= 0
-		or safe_area.size.y <= 0
-	):
-		return Vector4.ZERO
-
-	# On desktop, DisplayServer.get_display_safe_area() can return the monitor's
-	# usable area (larger than the preview window); fall back to zero insets unless
-	# running on mobile or the safe area is explicitly inside the window bounds.
-	if not is_mobile and not window_rect.encloses(safe_area):
-		return Vector4.ZERO
-
-	var clipped: Rect2i = window_rect.intersection(safe_area)
-	if clipped.size.x <= 0 or clipped.size.y <= 0:
-		return Vector4.ZERO
-
-	var scale_x: float = viewport_size.x / float(window_rect.size.x)
-	var scale_y: float = viewport_size.y / float(window_rect.size.y)
-
-	var left_vp: float = float(maxi(0, clipped.position.x - window_rect.position.x)) * scale_x
-	var top_vp: float = float(maxi(0, clipped.position.y - window_rect.position.y)) * scale_y
-	var right_vp: float = float(maxi(0, window_rect.end.x - clipped.end.x)) * scale_x
-	var bottom_vp: float = float(maxi(0, window_rect.end.y - clipped.end.y)) * scale_y
-	return Vector4(left_vp, top_vp, right_vp, bottom_vp)
+	return SafeAreaHelper.compute_insets_from_window(
+		safe_area,
+		window_rect,
+		viewport_size,
+		is_mobile
+	)
 
 
 func update_layout(viewport_size: Vector2) -> void:
@@ -198,6 +197,17 @@ func _ensure_dots_layer() -> void:
 		_dots_layer = Node2D.new()
 		_dots_layer.draw.connect(_draw_dot_grid)
 		add_child(_dots_layer)
+
+
+func _ensure_sparks_pool() -> void:
+	if _sparks_pool == null:
+		_sparks_pool = EscapeSparksPool.new()
+		add_child(_sparks_pool)
+
+
+func get_sparks_pool() -> EscapeSparksPool:
+	_ensure_sparks_pool()
+	return _sparks_pool
 
 
 func is_arrow_busy(arrow_id: int) -> bool:
@@ -233,8 +243,26 @@ func play_arrow_escape(arrow_id: int, reduced_motion_override: int = -1) -> void
 		return
 	var view: ArrowView = _arrow_views[arrow_id]
 	_arrow_views.erase(arrow_id)
+	for cell: Vector2i in view.cells:
+		if cell.x >= 0 and cell.y >= 0 and cell.x < _grid_w and cell.y < _grid_h:
+			var idx: int = cell.y * _grid_w + cell.x
+			if idx < _cell_to_arrow.size() and _cell_to_arrow[idx] == arrow_id:
+				_cell_to_arrow[idx] = -1
+
+	var use_pool: bool = reduced_motion_override == -1
+	if use_pool and not view.cells.is_empty():
+		_ensure_sparks_pool()
+		var head_cell: Vector2i = view.cells[view.cells.size() - 1]
+		var head_world: Vector2 = to_global((Vector2(head_cell) + Vector2(0.5, 0.5)) * _cell_size)
+		var is_reduced: bool = false
+		if is_inside_tree():
+			var save_mgr: Node = get_node_or_null("/root/SaveManager")
+			if save_mgr != null:
+				is_reduced = bool(save_mgr.get("reduced_motion"))
+		_sparks_pool.burst_at(head_world, view.get_base_color().lerp(GameConfig.RUNE_CYAN, 0.38), is_reduced)
+
 	var travel: float = float(maxi(_grid_w, _grid_h)) + float(view.cells.size()) + 1.5
-	view.play_escape(travel, reduced_motion_override)
+	view.play_escape(travel, reduced_motion_override, not use_pool)
 
 
 func play_arrow_bump(arrow_id: int) -> void:
@@ -339,15 +367,28 @@ func _handle_navigable_input(event: InputEvent) -> void:
 		if drag_event.index == _active_touch_index:
 			if _gesture_mode == GestureMode.PENDING_TAP:
 				if drag_event.position.distance_to(_primary_start_pos) > GameConfig.PAN_DEADZONE_PX:
-					_gesture_mode = GestureMode.PANNING
 					_suppress_tap_until_all_released = true
-					_pan_by_screen_delta(drag_event.position - _primary_last_pos)
-					_primary_last_pos = drag_event.position
-					_mark_input_handled()
+					if _zoom > 1.01:
+						_gesture_mode = GestureMode.PANNING
+						_pan_by_screen_delta(drag_event.position - _primary_last_pos)
+						_primary_last_pos = drag_event.position
+						_mark_input_handled()
+					else:
+						_gesture_mode = GestureMode.NONE
 			elif _gesture_mode == GestureMode.PANNING:
-				_pan_by_screen_delta(drag_event.position - _primary_last_pos)
+				if _zoom > 1.01:
+					_pan_by_screen_delta(drag_event.position - _primary_last_pos)
 				_primary_last_pos = drag_event.position
 				_mark_input_handled()
+		return
+
+	if event is InputEventMagnifyGesture:
+		if not _input_enabled or _touches.size() >= 2:
+			return
+		var magnify: InputEventMagnifyGesture = event
+		if not is_equal_approx(magnify.factor, 1.0):
+			set_zoom_at_screen_pos(_zoom * magnify.factor, magnify.position)
+			_mark_input_handled()
 		return
 
 	if event is InputEventMouseButton:
@@ -388,11 +429,13 @@ func _handle_navigable_input(event: InputEvent) -> void:
 		if not _mouse_panning:
 			if motion_event.position.distance_to(_mouse_start_pos) > GameConfig.PAN_DEADZONE_PX:
 				_mouse_panning = true
-				_pan_by_screen_delta(motion_event.position - _mouse_last_pos)
+				if _zoom > 1.01:
+					_pan_by_screen_delta(motion_event.position - _mouse_last_pos)
 				_mouse_last_pos = motion_event.position
 				_mark_input_handled()
 		else:
-			_pan_by_screen_delta(motion_event.position - _mouse_last_pos)
+			if _zoom > 1.01:
+				_pan_by_screen_delta(motion_event.position - _mouse_last_pos)
 			_mouse_last_pos = motion_event.position
 			_mark_input_handled()
 
@@ -498,6 +541,9 @@ func _apply_transform() -> void:
 	var board_center: Vector2 = _get_playable_center() + _pan_offset
 	scale = Vector2(_zoom, _zoom)
 	position = board_center - scaled_size * 0.5
+	if not is_equal_approx(_last_emitted_zoom, _zoom):
+		_last_emitted_zoom = _zoom
+		zoom_changed.emit(_zoom)
 
 
 func _draw_dot_grid() -> void:
@@ -559,11 +605,20 @@ func _pick_arrow_at(world_pos: Vector2) -> int:
 		return -1
 
 	var tapped_cell: Vector2i = Vector2i(int(floor(grid_pos.x)), int(floor(grid_pos.y)))
+	if (
+		not _shape_mask.is_empty()
+		and tapped_cell.x >= 0
+		and tapped_cell.y >= 0
+		and tapped_cell.x < _grid_w
+		and tapped_cell.y < _grid_h
+		and not is_cell_playable(tapped_cell)
+	):
+		return -1
 
-	for arrow_id: int in _arrow_views:
-		var view: ArrowView = _arrow_views[arrow_id]
-		if not view.is_escaping and view.cells.has(tapped_cell):
-			return arrow_id
+	if tapped_cell.x >= 0 and tapped_cell.y >= 0 and tapped_cell.x < _grid_w and tapped_cell.y < _grid_h:
+		var idx: int = tapped_cell.y * _grid_w + tapped_cell.x
+		if idx < _cell_to_arrow.size() and _cell_to_arrow[idx] != -1:
+			return _cell_to_arrow[idx]
 
 	var best_id: int = -1
 	var best_dist: float = GameConfig.TAP_TOLERANCE_CELLS

@@ -8,6 +8,45 @@ enum ButtonVariant {
 }
 
 
+static func make_popup_card() -> StyleBoxFlat:
+	return create_popup_panel_style()
+
+
+static func make_panel_surface() -> StyleBoxFlat:
+	return _make_style_box(
+		GameConfig.SURFACE_PANEL,
+		GameConfig.SURFACE_BORDER,
+		2,
+		14,
+		20,
+		16,
+		6
+	)
+
+
+static func make_button_styles(accent_color: Color = GameConfig.RUNE_CYAN) -> Dictionary:
+	return {
+		"normal": _make_style_box(GameConfig.BTN_SECONDARY_BG, GameConfig.BTN_SECONDARY_BORDER, 2, 12, 20, 12, 4),
+		"hover": _make_style_box(GameConfig.BTN_SECONDARY_HOVER, accent_color, 2, 12, 20, 12, 6),
+		"pressed": _make_style_box(GameConfig.BTN_SECONDARY_PRESSED, accent_color, 2, 12, 20, 12, 0),
+		"disabled": _make_style_box(GameConfig.BTN_SECONDARY_DISABLED, GameConfig.SURFACE_BORDER, 1, 12, 20, 12, 0),
+		"focus": _make_style_box(GameConfig.BTN_SECONDARY_BG, accent_color, 2, 12, 20, 12, 4),
+	}
+
+
+static func apply_button_theme(button: Button, accent_color: Color = GameConfig.RUNE_CYAN) -> void:
+	if button == null:
+		return
+	var styles: Dictionary = make_button_styles(accent_color)
+	for key: Variant in styles.keys():
+		button.add_theme_stylebox_override(StringName(str(key)), styles[key] as StyleBoxFlat)
+	button.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
+	button.add_theme_color_override(&"font_hover_color", GameConfig.TEXT_PRIMARY)
+	button.add_theme_color_override(&"font_pressed_color", GameConfig.TEXT_PRIMARY)
+	button.add_theme_color_override(&"font_focus_color", GameConfig.TEXT_PRIMARY)
+	button.add_theme_color_override(&"font_disabled_color", GameConfig.TEXT_MUTED)
+
+
 static func create_popup_panel_style() -> StyleBoxFlat:
 	return _make_style_box(
 		GameConfig.SURFACE_PANEL,

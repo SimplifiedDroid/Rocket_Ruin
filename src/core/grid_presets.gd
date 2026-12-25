@@ -52,8 +52,33 @@ static func get_preset_by_id(preset_id: String) -> Dictionary:
 	return {}
 
 
+static func get_preset_key(width: int, height: int) -> String:
+	for preset: Dictionary in _PRESETS:
+		if int(preset["width"]) == width and int(preset["height"]) == height:
+			return "%dx%d" % [width, height]
+	return "custom"
+
+
 static func clamp_grid_size(value: int) -> int:
 	return clampi(value, MIN_GRID_SIZE, MAX_GRID_SIZE)
+
+
+static func validate_custom_grid(width: int, height: int) -> Dictionary:
+	var clamped_w: int = clamp_grid_size(width)
+	var clamped_h: int = clamp_grid_size(height)
+	if width != clamped_w or height != clamped_h:
+		return {
+			"valid": false,
+			"width": clamped_w,
+			"height": clamped_h,
+			"error": GameConfig.TEXT_GRID_ERR_RANGE,
+		}
+	return {
+		"valid": true,
+		"width": width,
+		"height": height,
+		"error": "",
+	}
 
 
 static func validate_custom_dimensions(width_text: String, height_text: String) -> Dictionary:
@@ -68,22 +93,4 @@ static func validate_custom_dimensions(width_text: String, height_text: String) 
 			"error": GameConfig.TEXT_GRID_ERR_NON_NUMERIC,
 		}
 
-	var parsed_w: int = int(w_str)
-	var parsed_h: int = int(h_str)
-	var clamped_w: int = clamp_grid_size(parsed_w)
-	var clamped_h: int = clamp_grid_size(parsed_h)
-
-	if parsed_w != clamped_w or parsed_h != clamped_h:
-		return {
-			"valid": false,
-			"width": clamped_w,
-			"height": clamped_h,
-			"error": GameConfig.TEXT_GRID_ERR_RANGE,
-		}
-
-	return {
-		"valid": true,
-		"width": parsed_w,
-		"height": parsed_h,
-		"error": "",
-	}
+	return validate_custom_grid(int(w_str), int(h_str))

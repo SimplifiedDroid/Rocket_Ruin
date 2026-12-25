@@ -7,14 +7,21 @@ const INFINITE_MIN_COVERAGE: float = 0.62
 const LARGE_GRID_MIN_COVERAGE: float = 0.65
 const MAX_RETRY_SALTS: int = 24
 const LARGE_GRID_MAX_RETRY_SALTS: int = 4
-const CANDIDATE_SAMPLE_LIMIT: int = 28
-const LARGE_GRID_SAMPLE_LIMIT: int = 8
-const CARDINAL_DIRS: Array[Vector2i] = [
+
+const DIR_RIGHT: int = 0
+const DIR_LEFT: int = 1
+const DIR_DOWN: int = 2
+const DIR_UP: int = 3
+
+const DIR_VECS: Array[Vector2i] = [
 	Vector2i.RIGHT,
 	Vector2i.LEFT,
 	Vector2i.DOWN,
 	Vector2i.UP,
 ]
+const DIR_DX: Array[int] = [1, -1, 0, 0]
+const DIR_DY: Array[int] = [0, 0, 1, -1]
+const OPP_DIR: Array[int] = [DIR_LEFT, DIR_RIGHT, DIR_UP, DIR_DOWN]
 
 
 static func hash_string_deterministic(text: String) -> int:
@@ -26,21 +33,21 @@ static func hash_string_deterministic(text: String) -> int:
 
 
 func generate_infinite_level(level_number: int) -> LevelData:
-	var safe_level: int = maxi(1, level_number)
-	var dims: Vector2i = _get_infinite_dimensions(safe_level)
-	var width: int = dims.x
-	var height: int = dims.y
+	var spec: Dictionary = InfiniteProgression.get_level_spec(level_number)
+	var safe_level: int = int(spec["level_number"])
+	var width: int = int(spec["width"])
+	var height: int = int(spec["height"])
 
-	var min_len: int = 2
-	var max_len: int = _get_infinite_max_length(safe_level)
-	var target_coverage: float = _get_infinite_target_coverage(safe_level)
-	var min_coverage: float = maxf(INFINITE_MIN_COVERAGE, target_coverage - 0.10)
+	var min_len: int = int(spec["min_len"])
+	var max_len: int = int(spec["max_len"])
+	var target_coverage: float = float(spec["target_coverage"])
+	var min_coverage: float = float(spec["min_coverage"])
+	var base_seed: int = int(spec["seed"])
 
 	var full_mask: PackedByteArray = PackedByteArray()
 	full_mask.resize(width * height)
 	full_mask.fill(1)
 
-	var base_seed: int = (1337001 + safe_level * 2654435761) & 0x7FFFFFFF
 	return _generate_with_retries(
 		safe_level,
 		width,
@@ -64,9 +71,9 @@ func generate_shape_level(shape: ShapeDefinition, puzzle_index: int) -> LevelDat
 
 	var safe_index: int = maxi(1, puzzle_index)
 	var shape_hash: int = hash_string_deterministic(shape.id)
-	var min_len: int = 2
-	var max_len: int = 4 if safe_index <= 3 else 5
-	var target_coverage: float = 0.78 if safe_index <= 3 else 0.82
+	var min_len: int = 3
+	var max_len: int = 24 if safe_index <= 2 else 28
+	var target_coverage: float = 0.90
 	var base_seed: int = (shape_hash * 1000003 + safe_index * 2654435761) & 0x7FFFFFFF
 
 	return _generate_with_retries(
@@ -91,18 +98,20 @@ func generate_grid_level(p_width: int, p_height: int, seed_index: int = 1) -> Le
 	var safe_index: int = maxi(1, seed_index)
 	var area: int = width * height
 
-	var min_len: int = 2
-	var max_len: int = 5
-	var target_coverage: float = 0.78
-	var min_coverage: float = INFINITE_MIN_COVERAGE
-	if area >= 1024:
-		max_len = 7
-		target_coverage = 0.74
-		min_coverage = LARGE_GRID_MIN_COVERAGE
+	var min_len: int = 3
+	var max_len: int = 26
+	var target_coverage: float = 0.91
+	var min_coverage: float = 0.78
+	if area > 1024:
+		min_len = 8
+		max_len = 75
+		target_coverage = 0.89
+		min_coverage = 0.74
 	elif area > 144:
-		max_len = 6
-		target_coverage = 0.76
-		min_coverage = LARGE_GRID_MIN_COVERAGE
+		min_len = 6
+		max_len = 45
+		target_coverage = 0.90
+		min_coverage = 0.76
 
 	var full_mask: PackedByteArray = PackedByteArray()
 	full_mask.resize(area)
@@ -164,7 +173,7 @@ func _generate_with_retries(
 			rng
 		)
 		var candidate_arrows: Array[ArrowData] = result["arrows"]
-		var filled_cells: int = result["filled_cells"]
+		var filled_cells: int = int(result["filled_cells"])
 
 		var candidate_level: LevelData = LevelData.new(
 			level_number,
@@ -218,341 +227,344 @@ func _attempt_generate(
 	target_coverage: float,
 	rng: RandomNumberGenerator
 ) -> Dictionary:
+	var area: int = width * height
 	var occupancy: PackedInt32Array = PackedInt32Array()
-	occupancy.resize(width * height)
+	occupancy.resize(area)
 	occupancy.fill(EMPTY_CELL)
 
 	var ray_hits: PackedInt32Array = PackedInt32Array()
-	ray_hits.resize(width * height)
+	ray_hits.resize(area)
 	ray_hits.fill(0)
 
-	var row_min_occ: PackedInt32Array = PackedInt32Array()
-	row_min_occ.resize(height)
-	row_min_occ.fill(width)
-	var row_max_occ: PackedInt32Array = PackedInt32Array()
-	row_max_occ.resize(height)
-	row_max_occ.fill(-1)
-	var col_min_occ: PackedInt32Array = PackedInt32Array()
-	col_min_occ.resize(width)
-	col_min_occ.fill(height)
-	var col_max_occ: PackedInt32Array = PackedInt32Array()
-	col_max_occ.resize(width)
-	col_max_occ.fill(-1)
+	var row_chunks: PackedInt64Array = PackedInt64Array()
+	row_chunks.resize(height * 2)
+	row_chunks.fill(0)
+	var col_chunks: PackedInt64Array = PackedInt64Array()
+	col_chunks.resize(width * 2)
+	col_chunks.fill(0)
 
-	var center: Vector2 = Vector2(float(width - 1) * 0.5, float(height - 1) * 0.5)
-	var max_dist: float = maxf(1.0, float(width - 1) * 0.5 + float(height - 1) * 0.5)
+	var full_row_lo: int = (1 << mini(32, width)) - 1
+	var full_row_hi: int = ((1 << (width - 32)) - 1) if width > 32 else 0
+	var full_col_lo: int = (1 << mini(32, height)) - 1
+	var full_col_hi: int = ((1 << (height - 32)) - 1) if height > 32 else 0
 
-	# Order playable cells center-outward with mild radial jitter so interior cores
-	# fill before outer lanes seal rows/columns.
-	var keyed_cells: Array[Dictionary] = []
+	var cx: float = float(width - 1) * 0.5
+	var cy: float = float(height - 1) * 0.5
+	var max_dist: float = maxf(1.0, cx + cy)
+
+	# Bucket-sort playable cell indices center-outward with zero Dictionary/lambda allocations.
+	var max_ring: int = int(ceil(cx + cy)) + 3
+	var ring_counts: PackedInt32Array = PackedInt32Array()
+	ring_counts.resize(max_ring + 1)
+	ring_counts.fill(0)
+
+	var cell_rings: PackedInt32Array = PackedInt32Array()
+	cell_rings.resize(area)
+	cell_rings.fill(0)
+
 	for y: int in range(height):
+		var dy: float = absf(float(y) - cy)
+		var row_base: int = y * width
 		for x: int in range(width):
-			var c_idx: int = y * width + x
-			if playable_mask[c_idx] != 0:
-				var dx: float = absf(float(x) - center.x)
-				var dy: float = absf(float(y) - center.y)
-				var ring_key: float = maxf(dx, dy) * 0.65 + (dx + dy) * 0.35 + rng.randf_range(0.0, 2.25)
-				keyed_cells.append({
-					"key": ring_key,
-					"cell": Vector2i(x, y),
-				})
-	keyed_cells.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["key"]) < float(b["key"]))
+			var c_idx: int = row_base + x
+			if playable_mask[c_idx] == 0:
+				continue
+			var dx: float = absf(float(x) - cx)
+			var ring: int = clampi(int(maxf(dx, dy) * 0.65 + (dx + dy) * 0.35 + rng.randf_range(0.0, 2.2)), 0, max_ring)
+			cell_rings[c_idx] = ring
+			ring_counts[ring] += 1
 
-	var ordered_cells: Array[Vector2i] = []
-	ordered_cells.resize(keyed_cells.size())
-	for i: int in range(keyed_cells.size()):
-		ordered_cells[i] = keyed_cells[i]["cell"]
+	var ring_offsets: PackedInt32Array = PackedInt32Array()
+	ring_offsets.resize(max_ring + 1)
+	var running: int = 0
+	for r: int in range(max_ring + 1):
+		ring_offsets[r] = running
+		running += ring_counts[r]
+
+	var ordered_cells: PackedInt32Array = PackedInt32Array()
+	ordered_cells.resize(playable_total)
+	var ring_write: PackedInt32Array = ring_offsets.duplicate()
+	for idx: int in range(area):
+		if playable_mask[idx] != 0:
+			var r: int = cell_rings[idx]
+			ordered_cells[ring_write[r]] = idx
+			ring_write[r] += 1
+
+	# Shuffle within each ring locally for seed variety
+	for r: int in range(max_ring + 1):
+		var start_r: int = ring_offsets[r]
+		var end_r: int = start_r + ring_counts[r] - 1
+		for i: int in range(end_r, start_r, -1):
+			var j: int = rng.randi_range(start_r, i)
+			var tmp: int = ordered_cells[i]
+			ordered_cells[i] = ordered_cells[j]
+			ordered_cells[j] = tmp
+
+	var is_large_grid: bool = playable_total > 256
+	var sample_cap: int = 3 if playable_total >= 1024 else (5 if is_large_grid else 8)
+
+	# Pre-allocated scratch buffers (zero inner-loop allocations)
+	var cand_heads: PackedInt32Array = PackedInt32Array()
+	cand_heads.resize(sample_cap + 4)
+	var cand_dirs: PackedInt32Array = PackedInt32Array()
+	cand_dirs.resize(sample_cap + 4)
+
+	var body_scratch: PackedInt32Array = PackedInt32Array()
+	body_scratch.resize(max_len)
+	var best_body: PackedInt32Array = PackedInt32Array()
+	best_body.resize(max_len)
+	var body_stamp: PackedInt32Array = PackedInt32Array()
+	body_stamp.resize(area)
+	body_stamp.fill(0)
+	var cur_stamp: int = 0
 
 	var arrows: Array[ArrowData] = []
 	var filled_cells: int = 0
 	var next_id: int = 1
 	var target_cells: int = mini(playable_total, int(ceil(float(playable_total) * target_coverage)))
-	var is_large_grid: bool = playable_total > 256
-	var sample_cap: int = LARGE_GRID_SAMPLE_LIMIT if is_large_grid else CANDIDATE_SAMPLE_LIMIT
 	var cell_cursor: int = 0
-	var max_passes: int = 2
+	var max_passes: int = 3
 
 	for pass_idx: int in range(max_passes):
+		var pass_min_len: int = min_len if pass_idx == 0 else 2
+		var pass_max_len: int = max_len if pass_idx == 0 else mini(max_len, 12)
 		if pass_idx > 0:
 			cell_cursor = 0
-		while filled_cells < target_cells and cell_cursor < ordered_cells.size():
-			var collected: Dictionary = _collect_frontier_head_dirs(
-				ordered_cells,
-				cell_cursor,
-				sample_cap,
-				width,
-				height,
-				playable_mask,
-				occupancy,
-				row_min_occ,
-				row_max_occ,
-				col_min_occ,
-				col_max_occ
-			)
-			var head_dir_pairs: Array[Dictionary] = collected["pairs"]
-			var first_valid_idx: int = int(collected["first_valid_idx"])
-			if head_dir_pairs.is_empty():
+		while filled_cells < target_cells and cell_cursor < playable_total:
+			var cand_count: int = 0
+			var first_valid_idx: int = playable_total
+
+			for idx: int in range(cell_cursor, playable_total):
+				var head_idx: int = ordered_cells[idx]
+				if occupancy[head_idx] != EMPTY_CELL:
+					continue
+				var hx: int = head_idx % width
+				var hy: int = head_idx / width
+				var found_for_cell: bool = false
+
+				for dir_id: int in range(4):
+					var nx: int = hx - DIR_DX[dir_id]
+					var ny: int = hy - DIR_DY[dir_id]
+					if nx < 0 or ny < 0 or nx >= width or ny >= height:
+						continue
+					var neck_idx: int = ny * width + nx
+					if playable_mask[neck_idx] == 0 or occupancy[neck_idx] != EMPTY_CELL:
+						continue
+					if BoardState.is_ray_clear_chunks(
+						hx, hy, DIR_DX[dir_id], DIR_DY[dir_id],
+						width, height,
+						row_chunks, col_chunks,
+						full_row_lo, full_row_hi, full_col_lo, full_col_hi
+					):
+						cand_heads[cand_count] = head_idx
+						cand_dirs[cand_count] = dir_id
+						cand_count += 1
+						found_for_cell = true
+						if cand_count >= sample_cap:
+							break
+
+				if found_for_cell and first_valid_idx == playable_total:
+					first_valid_idx = idx
+				if cand_count >= sample_cap:
+					break
+
+			if cand_count == 0:
 				break
 			if first_valid_idx > cell_cursor:
 				cell_cursor = first_valid_idx
 
 			var fill_progress: float = float(filled_cells) / float(maxi(1, playable_total))
-			var sample_count: int = mini(head_dir_pairs.size(), sample_cap)
+			var lock_weight: float = 4.5 if arrows.size() >= 2 else 1.0
+			var interior_weight: float = 2.6 if fill_progress < 0.50 else 0.6
 
 			var best_score: float = -1000000.0
-			var best_cells: Array[Vector2i] = []
-			var best_dir: Vector2i = Vector2i.ZERO
+			var best_len: int = 0
+			var best_dir_id: int = 0
 
-			for idx: int in range(sample_count):
-				var entry: Dictionary = head_dir_pairs[idx]
-				var head: Vector2i = entry["head"]
-				var dir: Vector2i = entry["dir"]
-				var want_len: int = rng.randi_range(min_len, max_len)
+			for c_i: int in range(cand_count):
+				var head_idx: int = cand_heads[c_i]
+				var dir_id: int = cand_dirs[c_i]
+				var hx: int = head_idx % width
+				var hy: int = head_idx / width
+				var dx: int = DIR_DX[dir_id]
+				var dy: int = DIR_DY[dir_id]
+				var neck_idx: int = (hy - dy) * width + (hx - dx)
 
-				var built: Dictionary = _build_candidate_body(
-					head,
-					dir,
-					want_len,
-					width,
-					height,
-					playable_mask,
-					occupancy,
-					rng
+				# Skew target length toward long serpentine snakes on main pass
+				var want_len: int = pass_max_len
+				if pass_max_len > pass_min_len:
+					var len_roll: float = rng.randf()
+					if len_roll < 0.65:
+						want_len = rng.randi_range(maxi(pass_min_len, (pass_min_len + pass_max_len) / 2), pass_max_len)
+					else:
+						want_len = rng.randi_range(pass_min_len, pass_max_len)
+
+				# Step B & C: Head-first reverse growth with O(1) body_stamp + Warnsdorff + Hairpin rhythm
+				cur_stamp += 1
+				body_scratch[0] = head_idx
+				body_scratch[1] = neck_idx
+				body_stamp[head_idx] = cur_stamp
+				body_stamp[neck_idx] = cur_stamp
+				var body_len: int = 2
+				var cur_idx: int = neck_idx
+				var prev_step_dir: int = OPP_DIR[dir_id]
+				var run_len: int = 1
+				var turn_count: int = 0
+				var lock_count: int = (1 if ray_hits[head_idx] > 0 else 0) + (1 if ray_hits[neck_idx] > 0 else 0)
+				var ray_sum: int = ray_hits[head_idx] + ray_hits[neck_idx]
+				var dist_sum: float = (
+					(absf(float(hx) - cx) + absf(float(hy) - cy)) / max_dist
+					+ (absf(float(hx - dx) - cx) + absf(float(hy - dy) - cy)) / max_dist
 				)
-				var body_cells: Array[Vector2i] = built["cells"]
-				if body_cells.size() < min_len:
+
+				while body_len < want_len:
+					var cur_x: int = cur_idx % width
+					var cur_y: int = cur_idx / width
+					var best_step_score: float = -1000000.0
+					var chosen_next_idx: int = -1
+					var chosen_dir: int = -1
+
+					for step_dir: int in range(4):
+						var sx: int = cur_x + DIR_DX[step_dir]
+						var sy: int = cur_y + DIR_DY[step_dir]
+						if sx < 0 or sy < 0 or sx >= width or sy >= height:
+							continue
+						var next_idx: int = sy * width + sx
+						if playable_mask[next_idx] == 0 or occupancy[next_idx] != EMPTY_CELL:
+							continue
+						if body_stamp[next_idx] == cur_stamp:
+							continue
+						# O(1) Self-Ray Guard: never intersect own forward escape ray
+						if (dx > 0 and sy == hy and sx > hx) or (dx < 0 and sy == hy and sx < hx) or (dy > 0 and sx == hx and sy > hy) or (dy < 0 and sx == hx and sy < hy):
+							continue
+
+						# Warnsdorff tightness: count free active unvisited non-self-ray neighbors of (sx, sy)
+						var free_deg: int = 0
+						for nd: int in range(4):
+							var nbx: int = sx + DIR_DX[nd]
+							var nby: int = sy + DIR_DY[nd]
+							if nbx < 0 or nby < 0 or nbx >= width or nby >= height:
+								continue
+							var nb_idx: int = nby * width + nbx
+							if playable_mask[nb_idx] == 0 or occupancy[nb_idx] != EMPTY_CELL:
+								continue
+							if body_stamp[nb_idx] == cur_stamp:
+								continue
+							if (dx > 0 and nby == hy and nbx > hx) or (dx < 0 and nby == hy and nbx < hx) or (dy > 0 and nbx == hx and nby > hy) or (dy < 0 and nbx == hx and nby < hy):
+								continue
+							free_deg += 1
+
+						var step_score: float = 0.0
+						if free_deg == 1:
+							step_score += 18.0
+						elif free_deg == 2:
+							step_score += 11.0
+						elif free_deg == 3:
+							step_score += 4.0
+						else:
+							# deg == 0: dead-end; avoid early termination unless almost at target length
+							step_score += 2.0 if body_len >= want_len - 2 else -5.0
+
+						# Run-and-Hairpin rhythm (2..5 straight cells then 90-deg turn)
+						if step_dir == prev_step_dir:
+							if run_len < 2:
+								step_score += 5.5
+							elif run_len < 5:
+								step_score += 2.5
+							else:
+								step_score -= 4.5
+						else:
+							if run_len >= 2:
+								step_score += 6.0
+							else:
+								step_score -= 2.5
+
+						# Dependency blocking bonus
+						var rh_step: int = ray_hits[next_idx]
+						if rh_step > 0:
+							step_score += 4.5 + minf(float(rh_step), 4.0) * 1.5
+
+						step_score += rng.randf_range(0.0, 1.2)
+						if step_score > best_step_score:
+							best_step_score = step_score
+							chosen_next_idx = next_idx
+							chosen_dir = step_dir
+
+					if chosen_next_idx == -1:
+						break
+
+					if chosen_dir == prev_step_dir:
+						run_len += 1
+					else:
+						turn_count += 1
+						run_len = 1
+					prev_step_dir = chosen_dir
+					cur_idx = chosen_next_idx
+					body_scratch[body_len] = cur_idx
+					body_stamp[cur_idx] = cur_stamp
+					body_len += 1
+
+					var c_rh: int = ray_hits[cur_idx]
+					if c_rh > 0:
+						lock_count += 1
+						ray_sum += c_rh
+					var bx: int = cur_idx % width
+					var by: int = cur_idx / width
+					dist_sum += (absf(float(bx) - cx) + absf(float(by) - cy)) / max_dist
+
+				if body_len < pass_min_len:
 					continue
 
-				var turn_count: int = built["turns"]
-				var score: float = _score_candidate(
-					body_cells,
-					turn_count,
-					fill_progress,
-					center,
-					max_dist,
-					width,
-					height,
-					playable_mask,
-					occupancy,
-					ray_hits,
-					arrows.size(),
-					rng
+				var mean_dist: float = dist_sum / float(body_len)
+				var score: float = (
+					float(lock_count) * lock_weight
+					+ float(ray_sum) * 0.75
+					+ (1.0 - mean_dist) * interior_weight
+					+ float(body_len) * 1.25
+					+ float(turn_count) * 0.65
+					+ rng.randf_range(0.0, 1.35)
 				)
 				if score > best_score:
 					best_score = score
-					best_cells = body_cells
-					best_dir = dir
+					best_len = body_len
+					best_dir_id = dir_id
+					for bi: int in range(body_len):
+						best_body[bi] = body_scratch[bi]
 
-			if best_cells.is_empty():
+			if best_len == 0:
 				cell_cursor += 1
 				continue
 
-			var arrow: ArrowData = ArrowData.new(next_id, best_dir, best_cells)
+			var arrow_cells: Array[Vector2i] = []
+			arrow_cells.resize(best_len)
+			for bi: int in range(best_len):
+				var c_idx: int = best_body[best_len - 1 - bi]
+				var ax: int = c_idx % width
+				var ay: int = c_idx / width
+				arrow_cells[bi] = Vector2i(ax, ay)
+				occupancy[c_idx] = next_id
+				row_chunks[ay * 2 + (ax >> 5)] |= (1 << (ax & 31))
+				col_chunks[ax * 2 + (ay >> 5)] |= (1 << (ay & 31))
+
+			var arrow: ArrowData = ArrowData.new(next_id, DIR_VECS[best_dir_id], arrow_cells)
 			arrows.append(arrow)
 			next_id += 1
-			filled_cells += best_cells.size()
+			filled_cells += best_len
 
-			for cell: Vector2i in best_cells:
-				occupancy[cell.y * width + cell.x] = arrow.id
-				if cell.x < row_min_occ[cell.y]:
-					row_min_occ[cell.y] = cell.x
-				if cell.x > row_max_occ[cell.y]:
-					row_max_occ[cell.y] = cell.x
-				if cell.y < col_min_occ[cell.x]:
-					col_min_occ[cell.x] = cell.y
-				if cell.y > col_max_occ[cell.x]:
-					col_max_occ[cell.x] = cell.y
+			var head_cell_idx: int = best_body[0]
+			var rx: int = (head_cell_idx % width) + DIR_DX[best_dir_id]
+			var ry: int = (head_cell_idx / width) + DIR_DY[best_dir_id]
+			var r_dx: int = DIR_DX[best_dir_id]
+			var r_dy: int = DIR_DY[best_dir_id]
+			while rx >= 0 and ry >= 0 and rx < width and ry < height:
+				ray_hits[ry * width + rx] += 1
+				rx += r_dx
+				ry += r_dy
 
-			var ray_cursor: Vector2i = arrow.get_head() + best_dir
-			while _in_bounds(ray_cursor, width, height):
-				ray_hits[ray_cursor.y * width + ray_cursor.x] += 1
-				ray_cursor += best_dir
-
-	# Reverse order only changes presentation draw order, keep sorted ascending IDs cleanly
 	return {
 		"arrows": arrows,
 		"filled_cells": filled_cells,
 	}
-
-
-func _collect_frontier_head_dirs(
-	ordered_cells: Array[Vector2i],
-	start_cursor: int,
-	target_pairs: int,
-	width: int,
-	height: int,
-	playable_mask: PackedByteArray,
-	occupancy: PackedInt32Array,
-	row_min_occ: PackedInt32Array,
-	row_max_occ: PackedInt32Array,
-	col_min_occ: PackedInt32Array,
-	col_max_occ: PackedInt32Array
-) -> Dictionary:
-	var pairs: Array[Dictionary] = []
-	var first_valid_idx: int = ordered_cells.size()
-	var total: int = ordered_cells.size()
-
-	for idx: int in range(start_cursor, total):
-		var head: Vector2i = ordered_cells[idx]
-		if occupancy[head.y * width + head.x] != EMPTY_CELL:
-			continue
-		var found_for_cell: bool = false
-		for dir: Vector2i in CARDINAL_DIRS:
-			var neck: Vector2i = head - dir
-			if not _is_cell_free(neck, width, height, playable_mask, occupancy):
-				continue
-			if _is_ray_clear_bounds(head, dir, row_min_occ, row_max_occ, col_min_occ, col_max_occ):
-				pairs.append({
-					"head": head,
-					"dir": dir,
-				})
-				found_for_cell = true
-		if found_for_cell and first_valid_idx == total:
-			first_valid_idx = idx
-		if pairs.size() >= target_pairs:
-			break
-
-	return {
-		"pairs": pairs,
-		"first_valid_idx": first_valid_idx,
-	}
-
-
-func _is_ray_clear_bounds(
-	head: Vector2i,
-	dir: Vector2i,
-	row_min_occ: PackedInt32Array,
-	row_max_occ: PackedInt32Array,
-	col_min_occ: PackedInt32Array,
-	col_max_occ: PackedInt32Array
-) -> bool:
-	if dir == Vector2i.RIGHT:
-		return head.x > row_max_occ[head.y]
-	if dir == Vector2i.LEFT:
-		return head.x < row_min_occ[head.y]
-	if dir == Vector2i.DOWN:
-		return head.y > col_max_occ[head.x]
-	if dir == Vector2i.UP:
-		return head.y < col_min_occ[head.x]
-	return false
-
-
-func _build_candidate_body(
-	head: Vector2i,
-	dir: Vector2i,
-	want_len: int,
-	width: int,
-	height: int,
-	playable_mask: PackedByteArray,
-	occupancy: PackedInt32Array,
-	rng: RandomNumberGenerator
-) -> Dictionary:
-	var neck: Vector2i = head - dir
-	# Walk backward from neck to tail, then reverse to [tail, ..., neck, head]
-	var reversed_cells: Array[Vector2i] = [head, neck]
-
-	var cur: Vector2i = neck
-	var prev_step: Vector2i = -dir
-	var turn_count: int = 0
-
-	while reversed_cells.size() < want_len:
-		var candidates: Array[Vector2i] = []
-		var weights: Array[float] = []
-
-		for step: Vector2i in CARDINAL_DIRS:
-			var next_cell: Vector2i = cur + step
-			if next_cell in reversed_cells:
-				continue
-			if not _is_cell_free(next_cell, width, height, playable_mask, occupancy):
-				continue
-			# Never intersect own forward ray so the arrow stays strictly non-self-blocking
-			if _is_on_forward_ray(next_cell, head, dir):
-				continue
-
-			candidates.append(next_cell)
-			# Encourage gentle snakes / bends while keeping compact local shapes
-			var weight: float = 1.6 if step != prev_step else 1.15
-			weights.append(weight)
-
-		if candidates.is_empty():
-			break
-
-		var chosen_idx: int = _weighted_pick(weights, rng)
-		var chosen: Vector2i = candidates[chosen_idx]
-		var step_dir: Vector2i = chosen - cur
-		if step_dir != prev_step:
-			turn_count += 1
-		prev_step = step_dir
-		cur = chosen
-		reversed_cells.append(chosen)
-
-	var cells: Array[Vector2i] = []
-	for i: int in range(reversed_cells.size() - 1, -1, -1):
-		cells.append(reversed_cells[i])
-
-	return {
-		"cells": cells,
-		"turns": turn_count,
-	}
-
-
-func _score_candidate(
-	cells: Array[Vector2i],
-	turn_count: int,
-	fill_progress: float,
-	center: Vector2,
-	max_dist: float,
-	width: int,
-	height: int,
-	playable_mask: PackedByteArray,
-	occupancy: PackedInt32Array,
-	ray_hits: PackedInt32Array,
-	existing_count: int,
-	rng: RandomNumberGenerator
-) -> float:
-	var lock_count: int = 0
-	var ray_sum: int = 0
-	var dist_sum: float = 0.0
-
-	for cell: Vector2i in cells:
-		var hits: int = ray_hits[cell.y * width + cell.x]
-		if hits > 0:
-			lock_count += 1
-			ray_sum += hits
-		var d: float = absf(float(cell.x) - center.x) + absf(float(cell.y) - center.y)
-		dist_sum += d / max_dist
-
-	var orphan_count: int = 0
-	for cell: Vector2i in cells:
-		for dir: Vector2i in CARDINAL_DIRS:
-			var nb: Vector2i = cell + dir
-			if nb in cells:
-				continue
-			if not _is_cell_free(nb, width, height, playable_mask, occupancy):
-				continue
-			var free_nbs: int = 0
-			for nb_dir: Vector2i in CARDINAL_DIRS:
-				var nb2: Vector2i = nb + nb_dir
-				if nb2 in cells:
-					continue
-				if _is_cell_free(nb2, width, height, playable_mask, occupancy):
-					free_nbs += 1
-					break
-			if free_nbs == 0:
-				orphan_count += 1
-
-	var mean_dist: float = dist_sum / float(maxi(1, cells.size()))
-	var lock_weight: float = 4.5 if existing_count >= 2 else 1.0
-	var interior_weight: float = 3.2 if fill_progress < 0.50 else 0.8
-
-	var score: float = 0.0
-	score += float(lock_count) * lock_weight + float(ray_sum) * 0.75
-	score += (1.0 - mean_dist) * interior_weight
-	score += float(cells.size()) * 0.75
-	score += float(turn_count) * 0.45
-	score -= float(orphan_count) * 3.8
-	score += rng.randf_range(0.0, 1.35)
-	return score
 
 
 func _verify_solvable(level: LevelData) -> bool:
@@ -576,72 +588,12 @@ func _verify_solvable(level: LevelData) -> bool:
 	return true
 
 
-func _shuffle_vec2i(items: Array[Vector2i], rng: RandomNumberGenerator) -> void:
-	for i: int in range(items.size() - 1, 0, -1):
-		var j: int = rng.randi_range(0, i)
-		var tmp: Vector2i = items[i]
-		items[i] = items[j]
-		items[j] = tmp
-
-
-func _is_on_forward_ray(cell: Vector2i, head: Vector2i, dir: Vector2i) -> bool:
-	if dir == Vector2i.RIGHT:
-		return cell.y == head.y and cell.x > head.x
-	if dir == Vector2i.LEFT:
-		return cell.y == head.y and cell.x < head.x
-	if dir == Vector2i.DOWN:
-		return cell.x == head.x and cell.y > head.y
-	if dir == Vector2i.UP:
-		return cell.x == head.x and cell.y < head.y
-	return false
-
-
-func _is_cell_free(
-	cell: Vector2i,
-	width: int,
-	height: int,
-	playable_mask: PackedByteArray,
-	occupancy: PackedInt32Array
-) -> bool:
-	if not _in_bounds(cell, width, height):
-		return false
-	var idx: int = cell.y * width + cell.x
-	return playable_mask[idx] != 0 and occupancy[idx] == EMPTY_CELL
-
-
-func _in_bounds(cell: Vector2i, width: int, height: int) -> bool:
-	return cell.x >= 0 and cell.y >= 0 and cell.x < width and cell.y < height
-
-
 func _count_playable(mask: PackedByteArray) -> int:
 	var count: int = 0
 	for value: int in mask:
 		if value != 0:
 			count += 1
 	return count
-
-
-func _weighted_pick(weights: Array[float], rng: RandomNumberGenerator) -> int:
-	var total: float = 0.0
-	for w: float in weights:
-		total += w
-	if total <= 0.0:
-		return 0
-	var roll: float = rng.randf() * total
-	var acc: float = 0.0
-	for i: int in range(weights.size()):
-		acc += weights[i]
-		if roll <= acc:
-			return i
-	return weights.size() - 1
-
-
-func _shuffle_dicts(items: Array[Dictionary], rng: RandomNumberGenerator) -> void:
-	for i: int in range(items.size() - 1, 0, -1):
-		var j: int = rng.randi_range(0, i)
-		var tmp: Dictionary = items[i]
-		items[i] = items[j]
-		items[j] = tmp
 
 
 func _get_infinite_dimensions(level_number: int) -> Vector2i:

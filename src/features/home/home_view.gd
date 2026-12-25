@@ -2,6 +2,7 @@ class_name HomeView
 extends Control
 
 signal infinite_selected
+signal levels_menu_requested
 signal shapes_menu_requested
 signal shape_selected(shape_id: String)
 signal grids_menu_requested
@@ -17,12 +18,14 @@ var _grids_page: Control = null
 var _settings_btn: Button = null
 var _infinite_btn: Button = null
 var _infinite_sub_label: Label = null
+var _levels_btn: Button = null
 var _shapes_btn: Button = null
 var _grids_btn: Button = null
 var _picker_back_btn: Button = null
 var _shape_grid: GridContainer = null
 var _grids_back_btn: Button = null
 var _presets_box: VBoxContainer = null
+var _preset_badge_labels: Dictionary[String, Label] = {}
 var _custom_width_input: LineEdit = null
 var _custom_height_input: LineEdit = null
 var _custom_play_btn: Button = null
@@ -46,7 +49,7 @@ func apply_safe_insets(insets: Vector4) -> void:
 	_safe_container.offset_bottom = -(pad_y + insets.w)
 
 
-func show_home(infinite_level: int) -> void:
+func show_home(infinite_level: int, highest_level_reached: int = -1) -> void:
 	visible = true
 	if _home_page != null:
 		_home_page.visible = true
@@ -55,7 +58,9 @@ func show_home(infinite_level: int) -> void:
 	if _grids_page != null:
 		_grids_page.visible = false
 	if _infinite_sub_label != null:
-		_infinite_sub_label.text = GameConfig.TEXT_MODE_INFINITE_FMT % maxi(1, infinite_level)
+		var safe_cur: int = maxi(1, infinite_level)
+		var safe_best: int = maxi(safe_cur, highest_level_reached)
+		_infinite_sub_label.text = GameConfig.TEXT_MODE_INFINITE_PROGRESS_FMT % [safe_cur, safe_best]
 
 
 func show_shape_picker(
@@ -72,7 +77,7 @@ func show_shape_picker(
 	_rebuild_shape_cards(shapes, cleared_counts)
 
 
-func show_grids_picker() -> void:
+func show_grids_picker(grid_cleared_counts: Dictionary[String, int] = {}) -> void:
 	visible = true
 	if _home_page != null:
 		_home_page.visible = false
@@ -81,6 +86,15 @@ func show_grids_picker() -> void:
 	if _grids_page != null:
 		_grids_page.visible = true
 	_clear_custom_error()
+	for grid_key: String in _preset_badge_labels:
+		var badge_lbl: Label = _preset_badge_labels[grid_key]
+		var count: int = maxi(0, int(grid_cleared_counts.get(grid_key, 0)))
+		if count > 0:
+			badge_lbl.text = GameConfig.TEXT_BADGE_CLEARED_FMT % count
+			badge_lbl.visible = true
+		else:
+			badge_lbl.text = ""
+			badge_lbl.visible = false
 
 
 func hide_view() -> void:
@@ -188,13 +202,27 @@ func _build_home_page() -> void:
 	spacer.custom_minimum_size = Vector2(0.0, 10.0)
 	column.add_child(spacer)
 
+	var infinite_row: HBoxContainer = HBoxContainer.new()
+	infinite_row.add_theme_constant_override("separation", 12)
+	column.add_child(infinite_row)
+
 	_infinite_btn = _create_mode_card(
 		GameConfig.TEXT_MODE_INFINITE,
-		GameConfig.TEXT_MODE_INFINITE_FMT % 1,
+		GameConfig.TEXT_MODE_INFINITE_PROGRESS_FMT % [1, 1],
 		UIStyles.ButtonVariant.PRIMARY
 	)
+	_infinite_btn.custom_minimum_size = Vector2(304.0, 114.0)
+	_infinite_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_infinite_btn.pressed.connect(_on_infinite_pressed)
-	column.add_child(_infinite_btn)
+	infinite_row.add_child(_infinite_btn)
+
+	_levels_btn = Button.new()
+	_levels_btn.text = GameConfig.TEXT_BTN_LEVELS
+	_levels_btn.custom_minimum_size = Vector2(124.0, 114.0)
+	_levels_btn.add_theme_font_size_override("font_size", 24)
+	UIStyles.apply_button_style(_levels_btn, UIStyles.ButtonVariant.SECONDARY)
+	_levels_btn.pressed.connect(_on_levels_pressed)
+	infinite_row.add_child(_levels_btn)
 
 	_shapes_btn = _create_mode_card(
 		GameConfig.TEXT_MODE_SHAPES,
@@ -356,18 +384,49 @@ func _build_grids_page() -> void:
 	_presets_box.add_theme_constant_override("separation", 14)
 	content_col.add_child(_presets_box)
 
+	_preset_badge_labels.clear()
 	for preset: Dictionary in GridPresets.get_presets():
 		var w: int = int(preset["width"])
 		var h: int = int(preset["height"])
 		var difficulty: String = str(preset["difficulty"])
+		var grid_key: String = "%dx%d" % [w, h]
 		var btn: Button = Button.new()
-		btn.text = GameConfig.TEXT_GRID_PRESET_FMT % [w, h, difficulty]
 		btn.custom_minimum_size = Vector2(0.0, 74.0)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.add_theme_font_size_override("font_size", 24)
 		UIStyles.apply_button_style(btn, UIStyles.ButtonVariant.SECONDARY)
 		btn.pressed.connect(_on_grid_preset_pressed.bind(w, h))
 		_presets_box.add_child(btn)
+
+		var row_margin: MarginContainer = MarginContainer.new()
+		row_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+		row_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_margin.add_theme_constant_override("margin_left", 22)
+		row_margin.add_theme_constant_override("margin_right", 22)
+		btn.add_child(row_margin)
+
+		var row: HBoxContainer = HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 12)
+		row_margin.add_child(row)
+
+		var title_preset: Label = Label.new()
+		title_preset.text = GameConfig.TEXT_GRID_PRESET_FMT % [w, h, difficulty]
+		title_preset.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		title_preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title_preset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		title_preset.add_theme_font_size_override("font_size", 24)
+		title_preset.add_theme_color_override("font_color", GameConfig.TEXT_PRIMARY)
+		row.add_child(title_preset)
+
+		var badge: Label = Label.new()
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.visible = false
+		badge.add_theme_font_size_override("font_size", 18)
+		badge.add_theme_color_override("font_color", GameConfig.RUNE_CYAN)
+		row.add_child(badge)
+		_preset_badge_labels[grid_key] = badge
 
 	var custom_card: PanelContainer = PanelContainer.new()
 	custom_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -435,6 +494,7 @@ func _create_numeric_field(label_text: String) -> Dictionary:
 	field_col.add_child(caption)
 
 	var input: LineEdit = LineEdit.new()
+	input.text = "12"
 	input.placeholder_text = GameConfig.TEXT_GRID_PLACEHOLDER
 	input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
 	input.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -524,11 +584,11 @@ func _rebuild_shape_cards(
 
 		var cleared: int = maxi(0, int(cleared_counts.get(shape.id, 0)))
 		var cleared_lbl: Label = Label.new()
-		cleared_lbl.text = GameConfig.TEXT_SHAPE_CLEARED_FMT % cleared
+		cleared_lbl.text = (GameConfig.TEXT_BADGE_CLEARED_FMT % cleared) if cleared > 0 else (GameConfig.TEXT_SHAPE_CLEARED_FMT % 0)
 		cleared_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cleared_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cleared_lbl.add_theme_font_size_override("font_size", 17)
-		cleared_lbl.add_theme_color_override("font_color", GameConfig.TEXT_MUTED)
+		cleared_lbl.add_theme_color_override("font_color", GameConfig.RUNE_CYAN if cleared > 0 else GameConfig.TEXT_MUTED)
 		vbox.add_child(cleared_lbl)
 
 
@@ -544,6 +604,10 @@ func _on_settings_pressed() -> void:
 
 func _on_infinite_pressed() -> void:
 	infinite_selected.emit()
+
+
+func _on_levels_pressed() -> void:
+	levels_menu_requested.emit()
 
 
 func _on_shapes_pressed() -> void:

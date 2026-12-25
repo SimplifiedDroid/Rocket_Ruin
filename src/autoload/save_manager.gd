@@ -6,22 +6,28 @@ const SCHEMA_VERSION: int = 1
 const SECTION_META: String = "meta"
 const SECTION_PROGRESS: String = "progress"
 const SECTION_SHAPES: String = "shapes"
+const SECTION_GRIDS: String = "grids"
 const SECTION_SETTINGS: String = "settings"
 
 var schema_version: int = SCHEMA_VERSION
 var current_level: int = 1
 var highest_unlocked_level: int = 1
+var highest_level_reached: int = 1
+var infinite_clears: int = 0
 var best_hearts: Dictionary[int, int] = {}
 
 var shape_level_by_id: Dictionary[String, int] = {}
 var shape_cleared_count_by_id: Dictionary[String, int] = {}
+var shapes_cleared: Dictionary[String, int] = {}
 var shape_best_hearts_by_id: Dictionary[String, int] = {}
+var grids_cleared: Dictionary[String, int] = {}
 
 var sound_enabled: bool = true
 var haptics_enabled: bool = true
 var reduced_motion: bool = false
 
 var _save_path: String = DEFAULT_SAVE_PATH
+var _dirty: bool = false
 
 
 func _init(p_save_path: String = DEFAULT_SAVE_PATH) -> void:
@@ -33,34 +39,68 @@ func _ready() -> void:
 	load_save()
 
 
+func _notification(what: int) -> void:
+	if (
+		what == NOTIFICATION_APPLICATION_PAUSED
+		or what == NOTIFICATION_APPLICATION_FOCUS_OUT
+		or what == NOTIFICATION_WM_CLOSE_REQUEST
+	):
+		flush_if_dirty()
+
+
+func is_dirty() -> bool:
+	return _dirty
+
+
+func flush_if_dirty() -> bool:
+	if not _dirty:
+		return false
+	save()
+	return true
+
+
 func load_save(p_path: String = "") -> void:
 	if not p_path.is_empty():
 		_save_path = p_path
 
 	_apply_defaults()
+	_dirty = false
 	if not FileAccess.file_exists(_save_path):
 		return
 
+	var read_file: FileAccess = FileAccess.open(_save_path, FileAccess.READ)
+	if read_file == null:
+		push_warning("SaveManager: cannot open '%s' (err=%d); falling back to defaults." % [_save_path, FileAccess.get_open_error()])
+		_apply_defaults()
+		return
+	var raw_text: String = read_file.get_as_text()
+	read_file.close()
+	if raw_text.strip_edges().is_empty():
+		_apply_defaults()
+		return
+
 	var config: ConfigFile = ConfigFile.new()
-	var err: Error = config.load(_save_path)
+	var err: Error = config.parse(raw_text)
 	if err != OK:
 		push_warning("SaveManager: failed to load '%s' (err=%d); falling back to defaults." % [_save_path, err])
 		_apply_defaults()
 		return
 
 	var raw_version: Variant = config.get_value(SECTION_META, "schema_version", SCHEMA_VERSION)
-	if raw_version is int or raw_version is float:
-		schema_version = maxi(1, int(raw_version))
+	schema_version = maxi(1, _parse_int_value(raw_version, SCHEMA_VERSION))
 
 	var raw_current: Variant = config.get_value(SECTION_PROGRESS, "current_level", 1)
-	if raw_current is int or raw_current is float:
-		current_level = maxi(1, int(raw_current))
+	current_level = maxi(1, _parse_int_value(raw_current, 1))
 
 	var raw_highest: Variant = config.get_value(SECTION_PROGRESS, "highest_unlocked_level", current_level)
-	if raw_highest is int or raw_highest is float:
-		highest_unlocked_level = maxi(current_level, int(raw_highest))
-	else:
-		highest_unlocked_level = maxi(1, current_level)
+	highest_unlocked_level = maxi(current_level, _parse_int_value(raw_highest, current_level))
+
+	var raw_reached: Variant = config.get_value(SECTION_PROGRESS, "highest_level_reached", highest_unlocked_level)
+	highest_level_reached = maxi(highest_unlocked_level, _parse_int_value(raw_reached, highest_unlocked_level))
+	highest_unlocked_level = highest_level_reached
+
+	var raw_inf_clears: Variant = config.get_value(SECTION_PROGRESS, "infinite_clears", 0)
+	infinite_clears = maxi(0, _parse_int_value(raw_inf_clears, 0))
 
 	var raw_best: Variant = config.get_value(SECTION_PROGRESS, "best_hearts", {})
 	if raw_best is Dictionary:
@@ -93,7 +133,33 @@ func load_save(p_path: String = "") -> void:
 				continue
 			var raw_val: Variant = cleared_dict[raw_key]
 			if raw_val is int or raw_val is float:
-				shape_cleared_count_by_id[shape_key] = maxi(0, int(raw_val))
+				var c_val: int = maxi(0, int(raw_val))
+				shape_cleared_count_by_id[shape_key] = c_val
+				shapes_cleared[shape_key] = c_val
+
+	var raw_shapes_cleared: Variant = config.get_value(SECTION_SHAPES, "shapes_cleared", {})
+	if raw_shapes_cleared is Dictionary:
+		var sc_dict: Dictionary = raw_shapes_cleared
+		for raw_key: Variant in sc_dict.keys():
+			var shape_key: String = str(raw_key).strip_edges()
+			if shape_key.is_empty():
+				continue
+			var raw_val: Variant = sc_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				var c_val: int = maxi(0, int(raw_val))
+				shapes_cleared[shape_key] = maxi(int(shapes_cleared.get(shape_key, 0)), c_val)
+				shape_cleared_count_by_id[shape_key] = shapes_cleared[shape_key]
+
+	var raw_grids_cleared: Variant = config.get_value(SECTION_GRIDS, "grids_cleared", {})
+	if raw_grids_cleared is Dictionary:
+		var gc_dict: Dictionary = raw_grids_cleared
+		for raw_key: Variant in gc_dict.keys():
+			var grid_key: String = str(raw_key).strip_edges()
+			if grid_key.is_empty():
+				continue
+			var raw_val: Variant = gc_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				grids_cleared[grid_key] = maxi(0, int(raw_val))
 
 	var raw_shape_hearts: Variant = config.get_value(SECTION_SHAPES, "shape_best_hearts_by_id", {})
 	if raw_shape_hearts is Dictionary:
@@ -126,6 +192,8 @@ func save(p_path: String = "") -> void:
 	config.set_value(SECTION_META, "schema_version", schema_version)
 	config.set_value(SECTION_PROGRESS, "current_level", current_level)
 	config.set_value(SECTION_PROGRESS, "highest_unlocked_level", highest_unlocked_level)
+	config.set_value(SECTION_PROGRESS, "highest_level_reached", highest_level_reached)
+	config.set_value(SECTION_PROGRESS, "infinite_clears", infinite_clears)
 
 	var serialized_hearts: Dictionary = {}
 	for level_num: int in best_hearts:
@@ -138,9 +206,15 @@ func save(p_path: String = "") -> void:
 	config.set_value(SECTION_SHAPES, "shape_level_by_id", serialized_shape_levels)
 
 	var serialized_shape_cleared: Dictionary = {}
-	for shape_key: String in shape_cleared_count_by_id:
-		serialized_shape_cleared[shape_key] = shape_cleared_count_by_id[shape_key]
+	for shape_key: String in shapes_cleared:
+		serialized_shape_cleared[shape_key] = shapes_cleared[shape_key]
 	config.set_value(SECTION_SHAPES, "shape_cleared_count_by_id", serialized_shape_cleared)
+	config.set_value(SECTION_SHAPES, "shapes_cleared", serialized_shape_cleared)
+
+	var serialized_grids_cleared: Dictionary = {}
+	for grid_key: String in grids_cleared:
+		serialized_grids_cleared[grid_key] = grids_cleared[grid_key]
+	config.set_value(SECTION_GRIDS, "grids_cleared", serialized_grids_cleared)
 
 	var serialized_shape_hearts: Dictionary = {}
 	for shape_key: String in shape_best_hearts_by_id:
@@ -151,14 +225,47 @@ func save(p_path: String = "") -> void:
 	config.set_value(SECTION_SETTINGS, "haptics_enabled", haptics_enabled)
 	config.set_value(SECTION_SETTINGS, "reduced_motion", reduced_motion)
 
+	var encoded: String = config.encode_to_text()
+	var tmp_path: String = target_path + ".tmp"
+	var tmp_file: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
+	if tmp_file != null and FileAccess.get_open_error() == OK:
+		tmp_file.store_string(encoded)
+		tmp_file.flush()
+		tmp_file.close()
+		var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+		var abs_target: String = ProjectSettings.globalize_path(target_path)
+		var rename_err: Error = DirAccess.rename_absolute(abs_tmp, abs_target)
+		if rename_err == OK:
+			_dirty = false
+			return
+		DirAccess.remove_absolute(abs_tmp)
+
 	var err: Error = config.save(target_path)
 	if err != OK:
 		push_warning("SaveManager: failed to save '%s' (err=%d)." % [target_path, err])
+	else:
+		_dirty = false
 
 
 func set_current_level(level: int) -> void:
 	current_level = maxi(1, level)
 	highest_unlocked_level = maxi(highest_unlocked_level, current_level)
+	highest_level_reached = maxi(highest_level_reached, highest_unlocked_level)
+	save()
+
+
+func record_infinite_clear(level_number: int, remaining_hearts: int = GameConfig.DEFAULT_HEARTS) -> void:
+	var cleared_level: int = maxi(1, level_number)
+	var hearts_left: int = clampi(remaining_hearts, 0, GameConfig.DEFAULT_HEARTS)
+	best_hearts[cleared_level] = maxi(get_best_hearts(cleared_level), hearts_left)
+	infinite_clears += 1
+
+	var next_level: int = cleared_level + 1
+	var is_at_frontier: bool = cleared_level >= highest_level_reached or cleared_level >= current_level
+	highest_level_reached = maxi(highest_level_reached, next_level)
+	highest_unlocked_level = highest_level_reached
+	if is_at_frontier:
+		current_level = next_level
 	save()
 
 
@@ -167,10 +274,12 @@ func record_level_clear(level: int, remaining_hearts: int, next_level: int) -> v
 	var hearts_left: int = maxi(0, remaining_hearts)
 	var prev_best: int = get_best_hearts(cleared_level)
 	best_hearts[cleared_level] = maxi(prev_best, hearts_left)
+	infinite_clears += 1
 
 	var target_next: int = maxi(1, next_level)
 	current_level = target_next
 	highest_unlocked_level = maxi(highest_unlocked_level, maxi(cleared_level, target_next))
+	highest_level_reached = maxi(highest_level_reached, highest_unlocked_level)
 	save()
 
 
@@ -204,7 +313,11 @@ func get_shape_level(shape_id: String) -> int:
 func get_shape_cleared_count(shape_id: String) -> int:
 	if shape_id.is_empty():
 		return 0
-	return maxi(0, int(shape_cleared_count_by_id.get(shape_id, 0)))
+	return maxi(0, int(shapes_cleared.get(shape_id, 0)))
+
+
+func get_shape_clear_count(shape_id: String) -> int:
+	return get_shape_cleared_count(shape_id)
 
 
 func get_shape_best_hearts(shape_id: String) -> int:
@@ -213,24 +326,43 @@ func get_shape_best_hearts(shape_id: String) -> int:
 	return maxi(0, int(shape_best_hearts_by_id.get(shape_id, 0)))
 
 
-func record_shape_clear(shape_id: String, remaining_hearts: int) -> void:
+func record_shape_clear(shape_id: String, remaining_hearts: int = GameConfig.DEFAULT_HEARTS) -> void:
 	if shape_id.is_empty():
 		return
 	var current_idx: int = get_shape_level(shape_id)
+	var next_count: int = get_shape_cleared_count(shape_id) + 1
 	shape_level_by_id[shape_id] = current_idx + 1
-	shape_cleared_count_by_id[shape_id] = get_shape_cleared_count(shape_id) + 1
+	shape_cleared_count_by_id[shape_id] = next_count
+	shapes_cleared[shape_id] = next_count
 	var clamped_hearts: int = clampi(remaining_hearts, 0, GameConfig.DEFAULT_HEARTS)
 	shape_best_hearts_by_id[shape_id] = maxi(get_shape_best_hearts(shape_id), clamped_hearts)
+	save()
+
+
+func get_grid_clear_count(grid_key: String) -> int:
+	if grid_key.is_empty():
+		return 0
+	return maxi(0, int(grids_cleared.get(grid_key, 0)))
+
+
+func record_grid_clear(grid_key: String) -> void:
+	if grid_key.is_empty():
+		return
+	grids_cleared[grid_key] = get_grid_clear_count(grid_key) + 1
 	save()
 
 
 func reset_progress() -> void:
 	current_level = 1
 	highest_unlocked_level = 1
+	highest_level_reached = 1
+	infinite_clears = 0
 	best_hearts.clear()
 	shape_level_by_id.clear()
 	shape_cleared_count_by_id.clear()
+	shapes_cleared.clear()
 	shape_best_hearts_by_id.clear()
+	grids_cleared.clear()
 	save()
 
 
@@ -238,10 +370,14 @@ func _apply_defaults() -> void:
 	schema_version = SCHEMA_VERSION
 	current_level = 1
 	highest_unlocked_level = 1
+	highest_level_reached = 1
+	infinite_clears = 0
 	best_hearts.clear()
 	shape_level_by_id.clear()
 	shape_cleared_count_by_id.clear()
+	shapes_cleared.clear()
 	shape_best_hearts_by_id.clear()
+	grids_cleared.clear()
 	sound_enabled = true
 	haptics_enabled = true
 	reduced_motion = false
@@ -255,3 +391,9 @@ func _parse_int_key(raw_key: Variant) -> int:
 		if text_key.is_valid_int():
 			return int(text_key)
 	return -1
+
+
+func _parse_int_value(raw_val: Variant, fallback: int) -> int:
+	if raw_val is int or raw_val is float:
+		return int(raw_val)
+	return fallback

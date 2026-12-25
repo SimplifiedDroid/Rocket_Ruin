@@ -118,6 +118,15 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "Hint"
 
+[node name="ResetViewButton" type="Button" parent="UI/BottomBar"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 72)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 26
+text = "Reset View"
+
 [node name="HomeView" type="Control" parent="UI"]
 unique_name_in_owner = true
 layout_mode = 3
@@ -313,6 +322,26 @@ toggle_mode = true
 theme_override_font_sizes/font_size = 22
 text = "ON"
 
+[node name="ReducedMotionRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="ReducedMotionLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/ReducedMotionRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
+theme_override_font_sizes/font_size = 26
+text = "Reduced Motion"
+
+[node name="ReducedMotionToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/ReducedMotionRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(128, 56)
+layout_mode = 2
+toggle_mode = true
+theme_override_font_sizes/font_size = 22
+text = "OFF"
+
 [node name="SettingsCloseButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(220, 64)
@@ -320,6 +349,76 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_font_sizes/font_size = 26
 text = "Close"
+
+[node name="SettingsVersionLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.56078434, 0.6431373, 0.76862746, 1)
+theme_override_font_sizes/font_size = 16
+text = "Rocket Ruin"
+horizontal_alignment = 1
+
+[node name="LevelsPopup" type="ColorRect" parent="UI"]
+unique_name_in_owner = true
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.024, 0.055, 0.102, 0.72)
+
+[node name="LevelsCard" type="PanelContainer" parent="UI/LevelsPopup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(540, 680)
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -270.0
+offset_top = -340.0
+offset_right = 270.0
+offset_bottom = 340.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="VBoxContainer" parent="UI/LevelsPopup/LevelsCard"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Header" type="HBoxContainer" parent="UI/LevelsPopup/LevelsCard/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="LevelsTitle" type="Label" parent="UI/LevelsPopup/LevelsCard/Panel/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
+theme_override_font_sizes/font_size = 32
+text = "Infinite Levels"
+
+[node name="LevelsCloseButton" type="Button" parent="UI/LevelsPopup/LevelsCard/Panel/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 52)
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Close"
+
+[node name="Scroll" type="ScrollContainer" parent="UI/LevelsPopup/LevelsCard/Panel"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="LevelsGrid" type="GridContainer" parent="UI/LevelsPopup/LevelsCard/Panel/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
+columns = 4
 
 [node name="LoadingOverlay" type="ColorRect" parent="UI"]
 unique_name_in_owner = true

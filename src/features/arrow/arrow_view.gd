@@ -89,23 +89,32 @@ func set_hint_active(active: bool, p_reduced_motion: bool = false) -> void:
 	tw_down.set_ease(Tween.EASE_IN_OUT)
 
 
-func play_escape(max_travel: float, p_reduced_motion_override: int = -1) -> void:
+func get_base_color() -> Color:
+	return _base_color
+
+
+func play_escape(max_travel: float, p_reduced_motion_override: int = -1, spawn_self_sparks: bool = true) -> void:
 	set_hint_active(false)
 	var skip_sparks: bool = _is_reduced_motion() if p_reduced_motion_override == -1 else (p_reduced_motion_override == 1)
-	if not skip_sparks:
+	if spawn_self_sparks and not skip_sparks:
 		_spawn_escape_sparks()
 	is_escaping = true
 	is_busy = true
 	_kill_tween()
 
 	var duration: float = clampf(
-		max_travel * GameConfig.ESCAPE_STEP_DURATION,
+		0.24 + sqrt(maxf(1.0, max_travel)) * GameConfig.ESCAPE_STEP_DURATION,
 		GameConfig.ESCAPE_MIN_DURATION,
 		GameConfig.ESCAPE_MAX_DURATION
 	)
 	_tween = create_tween()
-	_tween.set_trans(Tween.TRANS_SINE)
-	_tween.set_ease(Tween.EASE_IN)
+	if skip_sparks:
+		duration = minf(duration, 0.14)
+		_tween.set_trans(Tween.TRANS_LINEAR)
+		_tween.set_ease(Tween.EASE_OUT)
+	else:
+		_tween.set_trans(Tween.TRANS_SINE)
+		_tween.set_ease(Tween.EASE_IN)
 	_tween.tween_method(_apply_offset, 0.0, max_travel, duration)
 	_tween.tween_callback(queue_free)
 
@@ -119,16 +128,19 @@ func play_bump(bump_cells: float = GameConfig.BUMP_DISTANCE_CELLS) -> void:
 	_set_color(GameConfig.ERROR_COLOR)
 
 	_tween = create_tween()
-	var tw_out: MethodTweener = _tween.tween_method(
-		_apply_offset, 0.0, bump_cells, GameConfig.BUMP_OUT_DURATION
-	)
-	tw_out.set_trans(Tween.TRANS_QUAD)
-	tw_out.set_ease(Tween.EASE_OUT)
-	var tw_back: MethodTweener = _tween.tween_method(
-		_apply_offset, bump_cells, 0.0, GameConfig.BUMP_BACK_DURATION
-	)
-	tw_back.set_trans(Tween.TRANS_QUAD)
-	tw_back.set_ease(Tween.EASE_IN)
+	if _is_reduced_motion():
+		_tween.tween_interval(GameConfig.BUMP_OUT_DURATION + GameConfig.BUMP_BACK_DURATION)
+	else:
+		var tw_out: MethodTweener = _tween.tween_method(
+			_apply_offset, 0.0, bump_cells, GameConfig.BUMP_OUT_DURATION
+		)
+		tw_out.set_trans(Tween.TRANS_QUAD)
+		tw_out.set_ease(Tween.EASE_OUT)
+		var tw_back: MethodTweener = _tween.tween_method(
+			_apply_offset, bump_cells, 0.0, GameConfig.BUMP_BACK_DURATION
+		)
+		tw_back.set_trans(Tween.TRANS_QUAD)
+		tw_back.set_ease(Tween.EASE_IN)
 	_tween.tween_callback(_on_bump_finished)
 
 
@@ -147,9 +159,10 @@ func _build_visuals() -> void:
 	_line = Line2D.new()
 	_line.width = cell_size * GameConfig.LINE_WIDTH_RATIO
 	_line.default_color = _base_color
-	_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	_line.joint_mode = Line2D.LINE_JOINT_ROUND
+	_line.begin_cap_mode = Line2D.LINE_CAP_BOX
+	_line.end_cap_mode = Line2D.LINE_CAP_NONE
+	_line.joint_mode = Line2D.LINE_JOINT_SHARP
+	_line.sharp_limit = 2.0
 	_line.antialiased = true
 	add_child(_line)
 
@@ -161,10 +174,10 @@ func _build_visuals() -> void:
 
 func _build_head_polygon() -> PackedVector2Array:
 	return PackedVector2Array([
-		Vector2(cell_size * 0.36, 0.0),
-		Vector2(-cell_size * 0.22, -cell_size * 0.28),
-		Vector2(-cell_size * 0.11, 0.0),
-		Vector2(-cell_size * 0.22, cell_size * 0.28),
+		Vector2(cell_size * 0.38, 0.0),
+		Vector2(-cell_size * 0.18, -cell_size * 0.25),
+		Vector2(-cell_size * 0.08, 0.0),
+		Vector2(-cell_size * 0.18, cell_size * 0.25),
 	])
 
 
@@ -209,7 +222,7 @@ func _apply_hint_pulse(t: float) -> void:
 	_line.width = lerpf(base_w * 1.08, base_w * GameConfig.HINT_WIDTH_SCALE, t)
 	var head_s: float = lerpf(1.04, GameConfig.HINT_HEAD_SCALE, t)
 	_head.scale = Vector2(head_s, head_s)
-	_set_color(_base_color.lerp(GameConfig.HINT_COLOR, lerpf(0.45, 1.0, t)))
+	_set_color(_base_color.lerp(GameConfig.HINT_COLOR, lerpf(0.65, 1.0, t)))
 	modulate.a = lerpf(0.84, 1.0, t)
 
 

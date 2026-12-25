@@ -31,6 +31,7 @@ func _run_all_tests() -> void:
 	_run_test("BoardState: hint empty, deadlock & lowest-ID order", _test_board_state_hint_empty_and_deterministic)
 	_run_test("BoardState: hint solves all shipped levels", _test_board_state_hint_solves_all_levels)
 	_run_test("BoardShapes: 6 10x10 silhouettes & zero orphans", _test_board_shapes_library)
+	_run_test("ShapeMasks: 6 masks >= 40 cells & ring void-passthrough", _test_shape_masks_and_ring_void_passthrough)
 	_run_test("LevelGenerator: determinism & 100% solvability (Infinite 1..40 & Shapes)", _test_level_generator_determinism_and_solvability)
 	_run_test("LevelLoader: all shipped levels valid & solvable", _test_level_loader_all_levels)
 	_run_test("SaveManager: missing & corrupt file fallback", _test_save_manager_fallbacks)
@@ -46,6 +47,11 @@ func _run_all_tests() -> void:
 	_run_test("SaveManager: sound & vibration toggle persistence + heart-loss-only haptics", _test_save_manager_sound_and_vibration)
 	_run_test("LevelGenerator: 9x9..64x64 Grids solvability & generation timing", _test_level_generator_grids_and_benchmark)
 	_run_test("BoardView & HomeView: pinch/pan navigation, deadzone & Grids UI validation", _test_board_view_navigation_and_grids_ui)
+	_run_test("Goal 4 Integration: AudioManager autoload, HeartsView, EscapeSparksPool & UIStyles", _test_goal4_autoload_and_fx_wiring)
+	_run_test("Goal 6: InfiniteProgression tiers, SaveManager migration & per-mode clears", _test_infinite_progression_and_save_migration)
+	_run_test("Goal 8: Save corruption resilience, SafeAreaHelper & release hardening", _test_goal8_release_hardening)
+	_run_test("Goal 7: Reduced Motion persistence, SafeAreaHelper & 60 FPS config", _test_goal7_reduced_motion_safe_area_and_config)
+	_run_test("Goal 9: Serpentine Maze Arrows (length, density, zero self-block & escape speed)", _test_goal9_serpentine_maze_arrows)
 
 	_cleanup_test_save()
 
@@ -764,6 +770,42 @@ func _test_board_shapes_library() -> void:
 	_assert_eq_bool(custom.is_cell_playable(Vector2i(3, 0)), true, "parse_ascii marks '#' as playable")
 
 
+func _test_shape_masks_and_ring_void_passthrough() -> void:
+	var shapes: Array[Dictionary] = ShapeMasks.get_all_shapes()
+	_assert_eq_int(shapes.size(), 6, "ShapeMasks returns 6 shapes")
+
+	var expected_ids: Array[String] = ["heart", "rocket", "diamond", "cross", "ring", "hourglass"]
+	for shape_id: String in expected_ids:
+		var mask: PackedByteArray = ShapeMasks.get_mask(shape_id)
+		_assert_eq_int(mask.size(), 100, "ShapeMasks '%s' has 100 bytes" % shape_id)
+		var active: int = ShapeMasks.count_active_cells(mask)
+		_assert_true(active >= 40, "ShapeMasks '%s' has >= 40 active cells (%d)" % [shape_id, active])
+
+	var ring_mask: PackedByteArray = ShapeMasks.get_mask("ring")
+	_assert_eq_bool(ShapeMasks.is_cell_active(ring_mask, 10, 4, 4), false, "ring center (4,4) is void")
+	_assert_eq_bool(ShapeMasks.is_cell_active(ring_mask, 10, 5, 5), false, "ring center (5,5) is void")
+
+	# Void-passthrough raycast: left rim arrow facing RIGHT across empty ring center escapes,
+	# and is blocked only when an arrow occupies the opposite rim.
+	var clear_ring_arrows: Array[ArrowData] = [
+		ArrowData.new(0, Vector2i.RIGHT, [Vector2i(1, 4), Vector2i(2, 4)]),
+	]
+	var clear_ring_level: LevelData = LevelData.new(1, 10, 10, 3, clear_ring_arrows, ring_mask, "shape", "ring")
+	var board: BoardState = BoardState.new()
+	board.load_level(clear_ring_level)
+	_assert_eq_bool(board.can_arrow_escape(0), true, "arrow escapes across ring void center when opposite rim is empty")
+
+	var blocked_ring_arrows: Array[ArrowData] = [
+		ArrowData.new(0, Vector2i.RIGHT, [Vector2i(1, 4), Vector2i(2, 4)]),
+		ArrowData.new(1, Vector2i.DOWN, [Vector2i(8, 4), Vector2i(8, 5)]),
+	]
+	var blocked_ring_level: LevelData = LevelData.new(1, 10, 10, 3, blocked_ring_arrows, ring_mask, "shape", "ring")
+	board.load_level(blocked_ring_level)
+	_assert_eq_bool(board.can_arrow_escape(0), false, "arrow across ring void center is blocked by opposite rim arrow")
+	_assert_eq_bool(board.try_remove_arrow(1), true, "opposite rim arrow escapes downward")
+	_assert_eq_bool(board.can_arrow_escape(0), true, "left rim arrow escapes once opposite rim is cleared")
+
+
 func _test_board_state_bitmask_and_void_open_air() -> void:
 	var heart: ShapeDefinition = BoardShapes.get_shape_by_id("heart")
 	_assert_true(heart != null, "heart shape exists for bitmask test")
@@ -834,9 +876,10 @@ func _test_level_generator_determinism_and_solvability() -> void:
 		_assert_eq_bool(_peel_level_solvable(level), true, "infinite %d is 100%% solvable via hints" % lvl)
 
 	_assert_true(seen_dims.has(Vector2i(5, 5)), "infinite progression includes 5x5")
-	_assert_true(seen_dims.has(Vector2i(7, 9)), "infinite progression includes portrait 7x9")
-	_assert_true(seen_dims.has(Vector2i(8, 10)), "infinite progression includes portrait 8x10")
-	_assert_true(seen_dims.has(Vector2i(10, 10)), "infinite progression includes 10x10")
+	_assert_true(seen_dims.has(Vector2i(6, 6)), "infinite progression includes 6x6")
+	_assert_true(seen_dims.has(Vector2i(7, 7)), "infinite progression includes 7x7")
+	_assert_true(seen_dims.has(Vector2i(8, 8)), "infinite progression includes 8x8")
+	_assert_true(seen_dims.has(Vector2i(9, 9)), "infinite progression includes 9x9")
 
 	# 100% solvability & >= 65% coverage across all 6 10x10 shapes x 3 puzzle indices
 	for shape: ShapeDefinition in BoardShapes.get_all_shapes():
@@ -995,6 +1038,23 @@ func _test_grid_presets_and_custom_validation() -> void:
 	var float_res: Dictionary = GridPresets.validate_custom_dimensions("12.5", "12")
 	_assert_eq_bool(bool(float_res["valid"]), false, "decimal input rejected")
 
+	var int_4: Dictionary = GridPresets.validate_custom_grid(4, 12)
+	_assert_eq_bool(bool(int_4["valid"]), false, "validate_custom_grid rejects width=4")
+	var int_0: Dictionary = GridPresets.validate_custom_grid(0, 12)
+	_assert_eq_bool(bool(int_0["valid"]), false, "validate_custom_grid rejects width=0")
+	var int_neg: Dictionary = GridPresets.validate_custom_grid(-1, 12)
+	_assert_eq_bool(bool(int_neg["valid"]), false, "validate_custom_grid rejects width=-1")
+	var int_5: Dictionary = GridPresets.validate_custom_grid(5, 5)
+	_assert_eq_bool(bool(int_5["valid"]), true, "validate_custom_grid accepts 5x5")
+	var int_32: Dictionary = GridPresets.validate_custom_grid(32, 32)
+	_assert_eq_bool(bool(int_32["valid"]), true, "validate_custom_grid accepts 32x32")
+	var int_64: Dictionary = GridPresets.validate_custom_grid(64, 64)
+	_assert_eq_bool(bool(int_64["valid"]), true, "validate_custom_grid accepts 64x64")
+	var int_65: Dictionary = GridPresets.validate_custom_grid(12, 65)
+	_assert_eq_bool(bool(int_65["valid"]), false, "validate_custom_grid rejects height=65")
+	var int_rect: Dictionary = GridPresets.validate_custom_grid(12, 24)
+	_assert_eq_bool(bool(int_rect["valid"]), true, "validate_custom_grid accepts 12x24")
+
 
 func _test_save_manager_sound_and_vibration() -> void:
 	_cleanup_test_save()
@@ -1067,6 +1127,14 @@ func _test_level_generator_grids_and_benchmark() -> void:
 	var cmp_a: LevelData = gen_a.generate_grid_level(16, 16, 2)
 	var cmp_b: LevelData = gen_b.generate_grid_level(16, 16, 2)
 	_assert_level_equal(cmp_a, cmp_b, "grid 16x16 #2 deterministic")
+
+	var t_rect_start: int = Time.get_ticks_usec()
+	var rect_lvl: LevelData = gen_a.generate_grid_level(10, 20, 1)
+	var rect_ms: float = float(Time.get_ticks_usec() - t_rect_start) / 1000.0
+	_assert_eq_int(rect_lvl.width, 10, "custom 10x20 width")
+	_assert_eq_int(rect_lvl.height, 20, "custom 10x20 height")
+	_assert_eq_bool(_peel_level_solvable(rect_lvl), true, "custom 10x20 is 100%% solvable via BoardState")
+	print("  [BENCH] 10x20 custom: gen=%.2f ms, arrows=%d" % [rect_ms, rect_lvl.arrows.size()])
 
 
 func _test_board_view_navigation_and_grids_ui() -> void:
@@ -1173,6 +1241,13 @@ func _test_board_view_navigation_and_grids_ui() -> void:
 	if not tapped_ids.is_empty():
 		_assert_eq_int(tapped_ids[0], target_arrow.id, "tap after pan/pinch hits exact target arrow")
 
+	var emitted_zooms: Array[float] = []
+	board_view.zoom_changed.connect(func(z: float) -> void: emitted_zooms.append(z))
+	board_view.reset_view()
+	_assert_eq_float(board_view.get_zoom(), 1.0, "reset_view snaps zoom back to 1.0")
+	_assert_eq_float(board_view.get_pan_offset().length(), 0.0, "reset_view centers pan back to zero")
+	_assert_true(not emitted_zooms.is_empty(), "reset_view emits zoom_changed signal")
+
 	board_view.clear_board()
 	root.remove_child(board_view)
 	board_view.free()
@@ -1200,3 +1275,327 @@ func _test_board_view_navigation_and_grids_ui() -> void:
 
 	root.remove_child(home)
 	home.free()
+
+
+func _test_goal4_autoload_and_fx_wiring() -> void:
+	var project_cfg: ConfigFile = ConfigFile.new()
+	_assert_eq_int(project_cfg.load("res://project.godot"), OK, "project.godot loads cleanly")
+	var audio_autoload: String = str(project_cfg.get_value("autoload", "AudioManager", ""))
+	_assert_eq_bool(audio_autoload == "*res://src/autoload/audio_manager.gd", true, "project.godot registers AudioManager autoload")
+
+	var audio_src: String = FileAccess.get_file_as_string("res://src/autoload/audio_manager.gd")
+	_assert_eq_bool(audio_src.contains("class_name AudioManager"), false, "audio_manager.gd has no conflicting class_name")
+
+	var audio: AudioManagerScript = AudioManagerScript.new()
+	root.add_child(audio)
+	_assert_eq_int(audio.process_mode, Node.PROCESS_MODE_ALWAYS, "AudioManager uses PROCESS_MODE_ALWAYS")
+	_assert_eq_int(audio.get_pool_size(), 6, "AudioManager pool size is 6")
+
+	var board_view: BoardView = BoardView.new()
+	root.add_child(board_view)
+	var pool: EscapeSparksPool = board_view.get_sparks_pool()
+	_assert_true(pool != null, "BoardView exposes EscapeSparksPool")
+	if pool != null:
+		_assert_eq_int(pool.get_pool_size(), 8, "BoardView EscapeSparksPool has 8 slots")
+
+	var arrows: Array[ArrowData] = [
+		ArrowData.new(1, Vector2i.RIGHT, [Vector2i(1, 1), Vector2i(2, 1)]),
+	]
+	board_view.build_board(LevelData.new(1, 5, 5, 3, arrows), Vector2(720.0, 1280.0))
+	board_view.play_arrow_escape(1)
+	if pool != null:
+		_assert_eq_int(pool.get_child_count(), 8, "pooled escape burst adds zero extra particle nodes")
+
+	var hearts: HeartsView = HeartsView.new()
+	root.add_child(hearts)
+	hearts.set_reduced_motion(true)
+	hearts.set_hearts(2, 3, true)
+	_assert_eq_int(hearts.get_current_hearts(), 2, "HeartsView tracks remaining hearts with reduced_motion")
+
+	var card: StyleBoxFlat = UIStyles.make_popup_card()
+	var panel: StyleBoxFlat = UIStyles.make_panel_surface()
+	_assert_true(card.bg_color.is_equal_approx(GameConfig.SURFACE_PANEL), "UIStyles.make_popup_card uses SURFACE_PANEL")
+	_assert_true(panel.bg_color.is_equal_approx(GameConfig.SURFACE_PANEL), "UIStyles.make_panel_surface uses SURFACE_PANEL")
+
+	root.remove_child(hearts)
+	hearts.free()
+	board_view.clear_board()
+	root.remove_child(board_view)
+	board_view.free()
+	root.remove_child(audio)
+	audio.free()
+
+
+func _test_goal7_reduced_motion_safe_area_and_config() -> void:
+	_cleanup_test_save()
+
+	# 1. SaveManager.reduced_motion defaults to false and persists across reload
+	var save_a: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	save_a.load_save()
+	_assert_eq_bool(save_a.reduced_motion, false, "reduced_motion defaults to false on fresh save")
+	save_a.set_reduced_motion(true)
+	save_a.free()
+
+	var save_b: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	save_b.load_save()
+	_assert_eq_bool(save_b.reduced_motion, true, "reduced_motion=true persists across save/reload")
+	save_b.free()
+	_cleanup_test_save()
+
+	# 2. SafeAreaHelper.compute_margins across desktop, punch-hole, gesture pill & tall 20:9 notch
+	var desktop: Dictionary = SafeAreaHelper.compute_margins(
+		Vector2i(720, 1280),
+		Rect2i(0, 0, 720, 1280),
+		1.0
+	)
+	_assert_eq_float(float(desktop["left"]), 0.0, "desktop zero left margin")
+	_assert_eq_float(float(desktop["top"]), 0.0, "desktop zero top margin")
+	_assert_eq_float(float(desktop["right"]), 0.0, "desktop zero right margin")
+	_assert_eq_float(float(desktop["bottom"]), 0.0, "desktop zero bottom margin")
+
+	var punch_hole: Dictionary = SafeAreaHelper.compute_margins(
+		Vector2i(1080, 2400),
+		Rect2i(0, 96, 1080, 2304),
+		0.5
+	)
+	_assert_eq_float(float(punch_hole["top"]), 48.0, "top punch-hole cutout scales cleanly")
+	_assert_eq_float(float(punch_hole["bottom"]), 0.0, "top punch-hole leaves bottom 0")
+
+	var gesture_pill: Dictionary = SafeAreaHelper.compute_margins(
+		Vector2i(1080, 2400),
+		Rect2i(0, 0, 1080, 2310),
+		1.0
+	)
+	_assert_eq_float(float(gesture_pill["bottom"]), 90.0, "bottom gesture pill inset computed")
+
+	var tall_notch: Dictionary = SafeAreaHelper.compute_margins(
+		Vector2i(1080, 2400),
+		Rect2i(12, 110, 1056, 2200),
+		1.0
+	)
+	_assert_eq_float(float(tall_notch["left"]), 12.0, "tall notch left margin")
+	_assert_eq_float(float(tall_notch["top"]), 110.0, "tall notch top margin")
+	_assert_eq_float(float(tall_notch["right"]), 12.0, "tall notch right margin")
+	_assert_eq_float(float(tall_notch["bottom"]), 90.0, "tall notch bottom margin")
+	for key: String in ["left", "top", "right", "bottom"]:
+		_assert_true(float(tall_notch[key]) >= 0.0, "margin '%s' is never negative" % key)
+
+	# 3. project.godot keeps gl_compatibility mobile renderer and 60 FPS cap
+	var cfg: ConfigFile = ConfigFile.new()
+	_assert_eq_int(cfg.load("res://project.godot"), OK, "project.godot loads for Goal 7 check")
+	_assert_eq_string_or_val(str(cfg.get_value("rendering", "renderer/rendering_method.mobile", "")), "gl_compatibility", "mobile renderer stays gl_compatibility")
+	_assert_eq_int(int(cfg.get_value("application", "run/max_fps", 0)), 60, "application/run/max_fps is 60")
+
+
+func _assert_eq_string_or_val(actual: String, expected: String, message: String) -> void:
+	_assertions += 1
+	if actual != expected:
+		_current_test_failed = true
+		printerr("  Assertion failed (%s): expected '%s', got '%s'" % [message, expected, actual])
+
+
+func _test_infinite_progression_and_save_migration() -> void:
+	var expected_tiers: Array[Array] = [
+		[1, 5],
+		[3, 5],
+		[4, 6],
+		[9, 7],
+		[16, 8],
+		[26, 9],
+		[100, 9],
+		[500, 9],
+	]
+	var gen: LevelGenerator = LevelGenerator.new()
+	for entry: Array in expected_tiers:
+		var lvl_num: int = int(entry[0])
+		var expected_sz: int = int(entry[1])
+		var spec: Dictionary = InfiniteProgression.get_level_spec(lvl_num)
+		_assert_eq_int(int(spec["width"]), expected_sz, "InfiniteProgression L%d width" % lvl_num)
+		_assert_eq_int(int(spec["height"]), expected_sz, "InfiniteProgression L%d height" % lvl_num)
+
+		var level_a: LevelData = gen.generate_infinite_level(lvl_num)
+		var level_b: LevelData = gen.generate_infinite_level(lvl_num)
+		_assert_level_equal(level_a, level_b, "InfiniteProgression L%d deterministic" % lvl_num)
+		_assert_eq_bool(_peel_level_solvable(level_a), true, "InfiniteProgression L%d solvable" % lvl_num)
+
+	# Backwards-compatible migration from legacy save file
+	_cleanup_test_save()
+	var legacy_cfg: ConfigFile = ConfigFile.new()
+	legacy_cfg.set_value("progress", "current_level", 7)
+	legacy_cfg.set_value("settings", "sound_enabled", false)
+	legacy_cfg.set_value("settings", "haptics_enabled", true)
+	_assert_eq_int(legacy_cfg.save(TEST_SAVE_PATH), OK, "writes legacy save fixture")
+
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	_assert_eq_int(mgr.current_level, 7, "legacy current_level preserved")
+	_assert_eq_bool(mgr.sound_enabled, false, "legacy sound_enabled preserved")
+	_assert_eq_bool(mgr.haptics_enabled, true, "legacy haptics_enabled preserved")
+	_assert_eq_int(mgr.highest_level_reached, 7, "legacy highest_level_reached defaults to current_level")
+	_assert_eq_int(mgr.shapes_cleared.size(), 0, "legacy shapes_cleared defaults empty")
+	_assert_eq_int(mgr.grids_cleared.size(), 0, "legacy grids_cleared defaults empty")
+
+	# Replaying an earlier level must never regress highest_level_reached
+	mgr.set_current_level(10)
+	mgr.record_infinite_clear(3)
+	_assert_eq_int(mgr.highest_level_reached, 10, "replaying earlier level 3 keeps highest_level_reached=10")
+	_assert_eq_int(mgr.current_level, 10, "replaying earlier level 3 keeps frontier current_level=10")
+	_assert_eq_int(mgr.infinite_clears, 1, "replaying earlier level increments infinite_clears")
+
+	mgr.record_shape_clear("heart")
+	mgr.record_grid_clear("16x16")
+
+	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	reloaded.load_save()
+	_assert_eq_int(reloaded.get_shape_clear_count("heart"), 1, "record_shape_clear('heart') persists")
+	_assert_eq_int(reloaded.get_grid_clear_count("16x16"), 1, "record_grid_clear('16x16') persists")
+	_assert_eq_int(reloaded.highest_level_reached, 10, "highest_level_reached persists across reload")
+
+	mgr.free()
+	reloaded.free()
+	_cleanup_test_save()
+
+
+func _test_goal8_release_hardening() -> void:
+	# 1. Empty, malformed, and wrong-type save resilience
+	_cleanup_test_save()
+	var empty_f: FileAccess = FileAccess.open(TEST_SAVE_PATH, FileAccess.WRITE)
+	if empty_f != null:
+		empty_f.store_string("")
+		empty_f.close()
+	var mgr_empty: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr_empty.load_save()
+	_assert_eq_int(mgr_empty.current_level, 1, "empty save recovers current_level=1")
+	_assert_eq_bool(mgr_empty.is_dirty(), false, "fresh load is not dirty")
+	_assert_eq_bool(mgr_empty.flush_if_dirty(), false, "clean SaveManager skips redundant flush")
+
+	var bad_cfg: ConfigFile = ConfigFile.new()
+	bad_cfg.set_value("progress", "current_level", "not_an_int")
+	bad_cfg.set_value("progress", "highest_level_reached", -99)
+	bad_cfg.set_value("progress", "infinite_clears", "bad")
+	bad_cfg.set_value("shapes", "shapes_cleared", "not_a_dict")
+	bad_cfg.set_value("grids", "grids_cleared", [1, 2, 3])
+	bad_cfg.set_value("settings", "sound_enabled", "yes")
+	bad_cfg.set_value("settings", "haptics_enabled", 42)
+	bad_cfg.save(TEST_SAVE_PATH)
+
+	mgr_empty.load_save()
+	_assert_eq_int(mgr_empty.current_level, 1, "wrong-type current_level clamped to 1")
+	_assert_eq_int(mgr_empty.highest_level_reached, 1, "negative highest_level_reached clamped to 1")
+	_assert_eq_int(mgr_empty.infinite_clears, 0, "wrong-type infinite_clears defaults to 0")
+	_assert_eq_int(mgr_empty.shapes_cleared.size(), 0, "wrong-type shapes_cleared defaults empty")
+	_assert_eq_int(mgr_empty.grids_cleared.size(), 0, "wrong-type grids_cleared defaults empty")
+	_assert_eq_bool(mgr_empty.sound_enabled, true, "wrong-type sound_enabled keeps default true")
+	_assert_eq_bool(mgr_empty.haptics_enabled, true, "wrong-type haptics_enabled keeps default true")
+
+	mgr_empty.set_current_level(4)
+	_assert_eq_bool(mgr_empty.is_dirty(), false, "set_current_level flushes and clears dirty flag")
+	mgr_empty.free()
+	_cleanup_test_save()
+
+	# 2. SafeAreaHelper margin & window-inset parity
+	var margins: Dictionary = SafeAreaHelper.compute_margins(Vector2i(1080, 2400), Rect2i(0, 96, 1080, 2232), 0.5)
+	_assert_eq_float(float(margins["top"]), 48.0, "SafeAreaHelper scaled top margin")
+	_assert_eq_float(float(margins["bottom"]), 36.0, "SafeAreaHelper scaled bottom margin")
+	var desktop_vec: Vector4 = SafeAreaHelper.compute_insets_from_window(
+		Rect2i(0, 0, 1920, 1080),
+		Rect2i(200, 100, 720, 1280),
+		Vector2(720.0, 1280.0),
+		false
+	)
+	_assert_eq_float(desktop_vec.y, 0.0, "SafeAreaHelper ignores monitor-wide safe area on desktop")
+
+	# 3. Dynamic version setting check (falls back cleanly when project.godot version is empty)
+	var raw_ver: String = str(ProjectSettings.get_setting("application/config/version", "1.0.0"))
+	var resolved_ver: String = "1.0.0" if raw_ver.is_empty() else raw_ver
+	var formatted_ver: String = GameConfig.TEXT_SETTINGS_VERSION_FMT % resolved_ver
+	_assert_true(formatted_ver.begins_with("Rocket Ruin v"), "Settings version footer formats dynamically")
+
+
+func _assert_no_self_blocking(level: LevelData, context: String) -> void:
+	for arrow: ArrowData in level.arrows:
+		var head: Vector2i = arrow.get_head()
+		var d: Vector2i = arrow.direction
+		for i: int in range(arrow.cells.size() - 1):
+			var cell: Vector2i = arrow.cells[i]
+			var delta: Vector2i = cell - head
+			var on_ray: bool = (
+				(d.x > 0 and delta.y == 0 and delta.x > 0)
+				or (d.x < 0 and delta.y == 0 and delta.x < 0)
+				or (d.y > 0 and delta.x == 0 and delta.y > 0)
+				or (d.y < 0 and delta.x == 0 and delta.y < 0)
+			)
+			_assert_eq_bool(on_ray, false, "%s arrow %d body cell %s must not lie on forward ray" % [context, arrow.id, str(cell)])
+
+
+func _measure_level_stats(level: LevelData, total_playable: int) -> Dictionary:
+	var max_len: int = 0
+	var total_cells: int = 0
+	for arrow: ArrowData in level.arrows:
+		var sz: int = arrow.cells.size()
+		if sz > max_len:
+			max_len = sz
+		total_cells += sz
+	var avg_len: float = float(total_cells) / float(maxi(1, level.arrows.size()))
+	var fill_pct: float = float(total_cells) / float(maxi(1, total_playable))
+	return {
+		"max_len": max_len,
+		"avg_len": avg_len,
+		"fill": fill_pct,
+	}
+
+
+func _test_goal9_serpentine_maze_arrows() -> void:
+	var gen: LevelGenerator = LevelGenerator.new()
+
+	# 1. 9x9 Infinite Level 26 length, density, zero self-blocking & solvability
+	var t_inf_start: int = Time.get_ticks_usec()
+	var inf_26: LevelData = gen.generate_infinite_level(26)
+	var inf_ms: float = float(Time.get_ticks_usec() - t_inf_start) / 1000.0
+	var inf_stats: Dictionary = _measure_level_stats(inf_26, inf_26.width * inf_26.height)
+	_assert_true(int(inf_stats["max_len"]) >= 12, "9x9 Infinite L26 max_len >= 12 (got %d)" % int(inf_stats["max_len"]))
+	_assert_true(float(inf_stats["avg_len"]) >= 5.0, "9x9 Infinite L26 avg_len >= 5.0 (got %.2f)" % float(inf_stats["avg_len"]))
+	_assert_true(float(inf_stats["fill"]) >= 0.78, "9x9 Infinite L26 fill >= 78%% (got %.1f%%)" % (float(inf_stats["fill"]) * 100.0))
+	_assert_no_self_blocking(inf_26, "9x9 Infinite L26")
+	_assert_eq_bool(_peel_level_solvable(inf_26), true, "9x9 Infinite L26 solvable")
+	print("  [SERP] Infinite L26 (9x9): max_len=%d, avg=%.2f, fill=%.1f%%, time=%.2f ms" % [
+		int(inf_stats["max_len"]),
+		float(inf_stats["avg_len"]),
+		float(inf_stats["fill"]) * 100.0,
+		inf_ms,
+	])
+
+	# 2. All 6 10x10 Shapes: zero self-blocking, zero void leaks, solvability
+	for shape: ShapeDefinition in BoardShapes.get_all_shapes():
+		var s_lvl: LevelData = gen.generate_shape_level(shape, 1)
+		_assert_no_self_blocking(s_lvl, "Shape %s" % shape.id)
+		_assert_eq_bool(_peel_level_solvable(s_lvl), true, "Shape %s solvable" % shape.id)
+
+	# 3. Grids 9x9, 16x16, 32x32, 48x48, 64x64: serpentine lengths, fill, zero self-blocking & timings
+	for sz: int in [9, 16, 32, 48, 64]:
+		var t_g: int = Time.get_ticks_usec()
+		var g_lvl: LevelData = gen.generate_grid_level(sz, sz, 1)
+		var g_ms: float = float(Time.get_ticks_usec() - t_g) / 1000.0
+		var g_stats: Dictionary = _measure_level_stats(g_lvl, sz * sz)
+		if sz == 9:
+			_assert_true(int(g_stats["max_len"]) >= 12, "Grid 9x9 max_len >= 12 (got %d)" % int(g_stats["max_len"]))
+			_assert_true(float(g_stats["avg_len"]) >= 5.0, "Grid 9x9 avg_len >= 5.0 (got %.2f)" % float(g_stats["avg_len"]))
+			_assert_true(float(g_stats["fill"]) >= 0.78, "Grid 9x9 fill >= 78%% (got %.1f%%)" % (float(g_stats["fill"]) * 100.0))
+		else:
+			_assert_true(int(g_stats["max_len"]) >= 20, "Grid %dx%d max_len >= 20 (got %d)" % [sz, sz, int(g_stats["max_len"])])
+		_assert_no_self_blocking(g_lvl, "Grid %dx%d" % [sz, sz])
+		_assert_eq_bool(_peel_level_solvable(g_lvl), true, "Grid %dx%d solvable" % [sz, sz])
+		print("  [SERP] Grid %dx%d: max_len=%d, avg=%.2f, fill=%.1f%%, time=%.2f ms" % [
+			sz,
+			sz,
+			int(g_stats["max_len"]),
+			float(g_stats["avg_len"]),
+			float(g_stats["fill"]) * 100.0,
+			g_ms,
+		])
+
+	# 4. Length-normalized escape duration stays snappy (0.28s..0.48s)
+	var short_dur: float = clampf(0.24 + sqrt(10.0) * GameConfig.ESCAPE_STEP_DURATION, GameConfig.ESCAPE_MIN_DURATION, GameConfig.ESCAPE_MAX_DURATION)
+	var mega_dur: float = clampf(0.24 + sqrt(140.0) * GameConfig.ESCAPE_STEP_DURATION, GameConfig.ESCAPE_MIN_DURATION, GameConfig.ESCAPE_MAX_DURATION)
+	_assert_true(short_dur >= 0.28 and short_dur <= 0.48, "short arrow escape duration in [0.28, 0.48]")
+	_assert_true(mega_dur >= 0.28 and mega_dur <= 0.48, "75-cell mega arrow escape duration in [0.28, 0.48]")

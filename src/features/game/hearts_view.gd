@@ -13,6 +13,8 @@ var _loss_anim_index: int = -1
 var _loss_anim_progress: float = 0.0
 var _loss_tween: Tween = null
 var _save_manager_override: Node = null
+var _has_reduced_motion_override: bool = false
+var _reduced_motion_override: bool = false
 
 
 func _init() -> void:
@@ -162,7 +164,14 @@ func set_save_manager_for_test(mgr: Node) -> void:
 	_save_manager_override = mgr
 
 
+func set_reduced_motion(enabled: bool) -> void:
+	_has_reduced_motion_override = true
+	_reduced_motion_override = enabled
+
+
 func _is_reduced_motion() -> bool:
+	if _has_reduced_motion_override:
+		return _reduced_motion_override
 	if is_instance_valid(_save_manager_override):
 		return bool(_save_manager_override.get("reduced_motion"))
 	if not is_inside_tree():

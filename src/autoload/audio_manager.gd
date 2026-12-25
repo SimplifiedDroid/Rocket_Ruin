@@ -15,6 +15,9 @@ var _streak_count: int = 0
 var _last_escape_msec: int = 0
 var _has_last_escape: bool = false
 var _save_manager_override: Node = null
+var _has_sound_enabled_override: bool = false
+var _sound_enabled_override: bool = true
+var is_sound_enabled_callable: Callable = Callable()
 
 var _stream_escape: AudioStreamWAV = null
 var _stream_blocked: AudioStreamWAV = null
@@ -24,6 +27,7 @@ var _stream_ui_click: AudioStreamWAV = null
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ensure_initialized()
 
 
@@ -114,6 +118,26 @@ func set_save_manager_for_test(mgr: Node) -> void:
 	_save_manager_override = mgr
 
 
+func set_sound_enabled_override(enabled: bool) -> void:
+	_has_sound_enabled_override = true
+	_sound_enabled_override = enabled
+
+
+func clear_sound_enabled_override() -> void:
+	_has_sound_enabled_override = false
+
+
+func get_streams() -> Array[AudioStreamWAV]:
+	_ensure_initialized()
+	return [
+		_stream_escape,
+		_stream_blocked,
+		_stream_level_clear,
+		_stream_game_over,
+		_stream_ui_click,
+	]
+
+
 func _ensure_initialized() -> void:
 	if _initialized:
 		return
@@ -127,6 +151,10 @@ func _ensure_initialized() -> void:
 
 
 func _is_sound_enabled() -> bool:
+	if _has_sound_enabled_override:
+		return _sound_enabled_override
+	if is_sound_enabled_callable.is_valid():
+		return bool(is_sound_enabled_callable.call())
 	if is_instance_valid(_save_manager_override):
 		return bool(_save_manager_override.get("sound_enabled"))
 	if is_inside_tree():
