@@ -131,6 +131,26 @@ func get_zoom() -> float:
 	return _zoom
 
 
+var story_chamber_rect: Rect2i = Rect2i()
+
+
+func get_chamber_local_rect() -> Rect2:
+	if not story_chamber_rect.has_area() or _cell_size <= 0.0:
+		return Rect2()
+	return Rect2(
+		Vector2(story_chamber_rect.position) * _cell_size,
+		Vector2(story_chamber_rect.size) * _cell_size
+	)
+
+
+func get_chamber_screen_rect() -> Rect2:
+	if not story_chamber_rect.has_area() or _cell_size <= 0.0:
+		return Rect2()
+	var local_pos: Vector2 = Vector2(story_chamber_rect.position) * _cell_size
+	var local_size: Vector2 = Vector2(story_chamber_rect.size) * _cell_size
+	return Rect2(position + local_pos * _zoom, local_size * _zoom)
+
+
 func get_max_zoom() -> float:
 	return _max_zoom
 

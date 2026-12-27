@@ -66,6 +66,9 @@ func _run_all_tests() -> void:
 	_run_test("Grids feature flag, Shapes title & hidden card subtitles", _test_grids_feature_flag_and_home_cleanup)
 	_run_test("InfiniteMap milestone banner zero-overlap geometry", _test_infinite_map_milestone_clearance)
 	_run_test("Shapes 4 random difficulties (Easy, Hard, Extreme, God)", _test_shapes_four_difficulties)
+	_run_test("Story mode: chamber math, chamber-safe gen, SaveManager & Home UI", _test_story_mode)
+	_run_test("Economy: win rewards, SaveManager assets & MonetizationService stub", _test_economy_and_monetization)
+	_run_test("Infinite Mode MAX_LEVEL=200 cap & pagination bounds", _test_infinite_cap_200)
 
 	_cleanup_test_save()
 
@@ -3156,3 +3159,173 @@ func _test_shapes_four_difficulties() -> void:
 	_assert_eq_int(reloaded.get_shape_difficulty_clear_count("god"), 1, "shape_difficulty_clears persists")
 	reloaded.free()
 	_cleanup_test_save()
+
+
+func _test_story_mode() -> void:
+	# 1. StoryProgression specs for levels 1..20
+	for lvl: int in range(1, 21):
+		var spec: Dictionary = StoryProgression.get_level_spec(lvl)
+		var w: int = int(spec["width"])
+		var h: int = int(spec["height"])
+		var c: Rect2i = spec["chamber_rect"]
+		_assert_true(w <= 62 and h <= 62, "Story L%d dims <= 62" % lvl)
+		_assert_true(c.position.x >= 3 and c.position.y >= 3, "Story L%d outer ring >= 3 top/left" % lvl)
+		_assert_true(w - (c.position.x + c.size.x) >= 3, "Story L%d outer ring >= 3 right" % lvl)
+		_assert_true(h - (c.position.y + c.size.y) >= 3, "Story L%d outer ring >= 3 bottom" % lvl)
+		if lvl == 1:
+			_assert_eq_int(int(spec["event_type"]), StoryProgression.EventType.FLOOD_RESCUE, "Story L1 is FLOOD_RESCUE")
+
+	# 2. ray_intersects_rect in all 4 directions
+	var rect: Rect2i = Rect2i(4, 6, 6, 6)
+	_assert_eq_bool(StoryProgression.ray_intersects_rect(Vector2i(2, 8), Vector2i.RIGHT, rect), true, "RIGHT hits rect")
+	_assert_eq_bool(StoryProgression.ray_intersects_rect(Vector2i(11, 8), Vector2i.RIGHT, rect), false, "RIGHT past rect misses")
+	_assert_eq_bool(StoryProgression.ray_intersects_rect(Vector2i(11, 8), Vector2i.LEFT, rect), true, "LEFT hits rect")
+	_assert_eq_bool(StoryProgression.ray_intersects_rect(Vector2i(6, 2), Vector2i.DOWN, rect), true, "DOWN hits rect")
+	_assert_eq_bool(StoryProgression.ray_intersects_rect(Vector2i(6, 14), Vector2i.UP, rect), true, "UP hits rect")
+	_assert_eq_bool(StoryProgression.ray_intersects_rect(Vector2i(1, 2), Vector2i.DOWN, rect), false, "DOWN beside rect misses")
+
+	# 3. Generate Story levels 1..12
+	var gen: LevelGenerator = LevelGenerator.new()
+	for lvl: int in range(1, 13):
+		var spec: Dictionary = StoryProgression.get_level_spec(lvl)
+		var w: int = int(spec["width"])
+		var h: int = int(spec["height"])
+		var chamber: Rect2i = spec["chamber_rect"]
+		var mask: PackedByteArray = StoryProgression.build_chamber_mask(w, h, chamber)
+		var active_cells: int = ShapeMasks.count_active_cells(mask)
+		var t0: int = Time.get_ticks_usec()
+		var level: LevelData = gen.generate_story_level(lvl)
+		var ms: float = float(Time.get_ticks_usec() - t0) / 1000.0
+		var filled: int = 0
+		for arrow: ArrowData in level.arrows:
+			filled += arrow.cells.size()
+			_assert_eq_bool(
+				StoryProgression.ray_intersects_rect(arrow.get_head(), arrow.direction, chamber),
+				false,
+				"Story L%d arrow %d must not point into chamber" % [lvl, arrow.id]
+			)
+			for cell: Vector2i in arrow.cells:
+				_assert_eq_int(mask[cell.y * w + cell.x], 1, "Story L%d no void leak" % lvl)
+		var fill_ratio: float = float(filled) / float(maxi(1, active_cells))
+		_assert_true(fill_ratio >= 0.93, "Story L%d fill %.1f%% >= 93%%" % [lvl, fill_ratio * 100.0])
+		_assert_eq_bool(_peel_level_solvable(level), true, "Story L%d solvable" % lvl)
+		print("  [STORY] L%d (%dx%d): fill=%.1f%% arrows=%d time=%.1f ms" % [lvl, w, h, fill_ratio * 100.0, level.arrows.size(), ms])
+
+	# 4. SaveManager backwards-compatible story migration
+	_cleanup_test_save()
+	var legacy: ConfigFile = ConfigFile.new()
+	legacy.set_value("progress", "current_level", 3)
+	legacy.save(TEST_SAVE_PATH)
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	_assert_eq_int(mgr.story_level_reached, 1, "legacy save defaults story_level_reached=1")
+	_assert_eq_int(mgr.story_clears, 0, "legacy save defaults story_clears=0")
+	mgr.record_story_clear(1)
+	mgr.free()
+	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	reloaded.load_save()
+	_assert_eq_int(reloaded.story_level_reached, 2, "story_level_reached persists")
+	_assert_eq_int(reloaded.story_clears, 1, "story_clears persists")
+	reloaded.free()
+	_cleanup_test_save()
+
+	# 5. Home UI shows Infinite, Shapes, Story with zero subtitles & Grids hidden
+	var home: HomeView = HomeView.new()
+	root.add_child(home)
+	home.show_home(1, 1, 0)
+	_assert_eq_bool(home._infinite_btn.visible, true, "Home Infinite visible")
+	_assert_eq_bool(home._shapes_btn.visible, true, "Home Shapes visible")
+	_assert_eq_bool(home._story_btn.visible, true, "Home Story visible")
+	_assert_eq_bool(home._grids_btn.visible, false, "Home Grids remains hidden")
+	root.remove_child(home)
+	home.free()
+
+	# 6. Regression: StoryChamberView z-order below ResultPopup & Story Next/Retry routing
+	var gc_src: String = FileAccess.get_file_as_string("res://src/features/game/game_controller.gd")
+	_assert_true(gc_src.contains("_story_chamber_view.top_level = false"), "StoryChamberView top_level is false")
+	_assert_true(gc_src.contains("_board_view.add_child(_story_chamber_view)"), "StoryChamberView parented inside BoardView (below UI CanvasLayer)")
+	_assert_true(gc_src.contains("elif _active_mode == \"story\":\n\t\t\t\t_start_story_level(_active_story_level + 1)"), "Story Win -> Next advances to Story Level + 1")
+	_assert_true(gc_src.contains("elif _active_mode == \"story\":\n\t\t_start_story_level(_active_story_level)"), "Story Fail/Restart replays active Story level")
+	_assert_true(gc_src.contains("_story_chamber_view.hide_chamber()"), "Home/mode switch hides StoryChamberView")
+
+
+func _test_economy_and_monetization() -> void:
+	# 1. Win reward rules
+	var r_story: Dictionary = EconomyConfig.get_win_rewards("story", true, 2)
+	_assert_eq_int(int(r_story["hints"]), 1, "story hints reward")
+	_assert_eq_int(int(r_story["retries"]), 1, "story retries reward")
+	var r_inf_first: Dictionary = EconomyConfig.get_win_rewards("infinite", true, 1)
+	_assert_eq_int(int(r_inf_first["hints"]), 1, "infinite first clear hints")
+	_assert_eq_int(int(r_inf_first["retries"]), 1, "infinite first clear retries")
+	var r_inf_replay3: Dictionary = EconomyConfig.get_win_rewards("infinite", false, 3)
+	_assert_eq_int(int(r_inf_replay3["hints"]), 0, "infinite 3-heart replay hints")
+	_assert_eq_int(int(r_inf_replay3["retries"]), 1, "infinite 3-heart replay retries")
+	var r_inf_replay1: Dictionary = EconomyConfig.get_win_rewards("infinite", false, 1)
+	_assert_eq_int(int(r_inf_replay1["hints"]), 0, "infinite 1-heart replay hints")
+	_assert_eq_int(int(r_inf_replay1["retries"]), 0, "infinite 1-heart replay retries")
+	var r_god: Dictionary = EconomyConfig.get_win_rewards("shapes", true, 3, "god")
+	_assert_eq_int(int(r_god["hints"]), 2, "shapes god hints")
+	_assert_eq_int(int(r_god["retries"]), 1, "shapes god retries")
+	var r_easy: Dictionary = EconomyConfig.get_win_rewards("shapes", true, 3, "easy")
+	_assert_eq_int(int(r_easy["hints"]), 0, "shapes easy hints")
+	_assert_eq_int(int(r_easy["retries"]), 1, "shapes easy retries")
+
+	# 2. SaveManager asset migration, spend, reject-below-zero & clamp
+	_cleanup_test_save()
+	var legacy: ConfigFile = ConfigFile.new()
+	legacy.set_value("progress", "current_level", 4)
+	legacy.save(TEST_SAVE_PATH)
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	_assert_eq_int(mgr.hint_balance, EconomyConfig.STARTING_HINTS, "migrates missing hint_balance=5")
+	_assert_eq_int(mgr.retry_balance, EconomyConfig.STARTING_RETRIES, "migrates missing retry_balance=5")
+	_assert_eq_bool(mgr.spend_asset(EconomyConfig.AssetType.HINT, 3), true, "spend 3 hints ok")
+	_assert_eq_int(mgr.hint_balance, 2, "2 hints remain")
+	_assert_eq_bool(mgr.spend_asset(EconomyConfig.AssetType.HINT, 5), false, "rejects spending past 0")
+	_assert_eq_int(mgr.hint_balance, 2, "balance unchanged on rejected spend")
+	var granted: Dictionary = mgr.grant_assets(2000, 10)
+	_assert_eq_int(mgr.hint_balance, EconomyConfig.MAX_ASSET_BALANCE, "hints clamped to MAX_ASSET_BALANCE")
+	_assert_eq_int(int(granted["retries"]), 10, "granted retries exact")
+	mgr.free()
+	_cleanup_test_save()
+
+	# 3. MonetizationService stub
+	var svc: MonetizationService = MonetizationService.new()
+	_assert_eq_bool(svc.is_ads_available(), false, "ads disabled by flag")
+	_assert_eq_bool(svc.is_iap_available(), false, "iap disabled by flag")
+	var reasons: Array[String] = []
+	svc.action_unavailable.connect(func(r: String) -> void: reasons.append(r))
+	svc.request_rewarded_ad(EconomyConfig.AssetType.HINT)
+	svc.request_purchase("pack_starter")
+	_assert_eq_int(reasons.size(), 2, "stub emits action_unavailable for ads & iap")
+
+
+func _test_infinite_cap_200() -> void:
+	_assert_eq_int(InfiniteProgression.MAX_LEVEL, 200, "MAX_LEVEL is 200")
+	_assert_eq_int(InfiniteMapLayout.get_max_page_index(), 3, "max page index is 3 for 200 levels")
+	_assert_eq_bool(InfiniteMapLayout.get_page_bounds(3) == Vector2i(151, 200), true, "page 3 bounds 151..200")
+	_assert_eq_bool(InfiniteMapLayout.get_page_bounds(4) == Vector2i(151, 200), true, "page 4 clamps to 151..200")
+
+	var pos_200: Vector2 = InfiniteMapLayout.get_node_position_in_window(200, 151, 200, 720.0)
+	var pag_cap: Dictionary = InfiniteMapLayout.evaluate_pagination(pos_200.y - 400.0, 800.0, 2, 3)
+	_assert_eq_bool(bool(pag_cap["changed"]), false, "page 3 at level 200 never loads page 4")
+
+	var cap_y: float = InfiniteMapLayout.get_cap_banner_y(151, 200)
+	var gap: float = (pos_200.y - InfiniteMapView.NODE_RADIUS) - (cap_y + 17.0)
+	_assert_true(gap >= 20.0, "cap banner clears level 200 circle by %.1f px (>= 20)" % gap)
+
+	_cleanup_test_save()
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	mgr.record_infinite_clear(200, 3)
+	_assert_eq_int(mgr.highest_level_reached, 201, "clearing level 200 sets highest_level_reached=201")
+	_assert_eq_int(mgr.get_infinite_level_stars(200), 3, "level 200 stores 3 stars")
+	mgr.free()
+	_cleanup_test_save()
+
+	var map_view: InfiniteMapView = InfiniteMapView.new()
+	root.add_child(map_view)
+	map_view.show_map(201, {200: 3}, true)
+	_assert_eq_bool(map_view.get_loaded_level_bounds_for_test() == Vector2i(151, 200), true, "highest=201 opens on final page 151..200")
+	root.remove_child(map_view)
+	map_view.free()

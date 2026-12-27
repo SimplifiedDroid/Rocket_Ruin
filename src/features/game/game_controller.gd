@@ -71,7 +71,17 @@ enum PopupAction {
 
 var _board_state: BoardState = BoardState.new()
 var _level_generator: LevelGenerator = LevelGenerator.new()
+var _monetization_service: MonetizationService = MonetizationService.new()
+var _asset_store_modal: AssetStoreModal = null
 var _infinite_map_view: InfiniteMapView = null
+var _story_chamber_view: StoryChamberView = null
+var _active_story_level: int = 1
+var _active_story_event: int = StoryProgression.EventType.FLOOD_RESCUE
+var _hazard_progress: float = 0.0
+var _hazard_duration_sec: float = 65.0
+var _hazard_mistake_penalty: float = 0.14
+var _hazard_clear_relief: float = 0.025
+var _hazard_active: bool = false
 var _state: GameState = GameState.HOME
 var _state_before_overlay: GameState = GameState.HOME
 var _active_mode: String = "infinite"
@@ -169,6 +179,7 @@ func _ready() -> void:
 	_home_view.grid_selected.connect(_on_home_grid_selected)
 	_home_view.settings_requested.connect(_on_home_settings_requested)
 	_home_view.back_to_home_requested.connect(_on_home_back_requested)
+	_home_view.story_selected.connect(_on_home_story_selected)
 	_infinite_map_view = InfiniteMapView.new()
 	_home_view.get_parent().add_child(_infinite_map_view)
 	_infinite_map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -176,6 +187,14 @@ func _ready() -> void:
 	_infinite_map_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_infinite_map_view.level_selected.connect(_on_infinite_map_level_selected)
 	_infinite_map_view.back_requested.connect(_on_infinite_map_back_requested)
+	_story_chamber_view = StoryChamberView.new()
+	_story_chamber_view.top_level = false
+	_story_chamber_view.z_index = 0
+	_board_view.add_child(_story_chamber_view)
+	_asset_store_modal = AssetStoreModal.new()
+	_asset_store_modal.set_service(_monetization_service)
+	_asset_store_modal.closed.connect(_on_asset_store_closed)
+	_home_view.get_parent().add_child(_asset_store_modal)
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
 
 	_apply_safe_area()
@@ -190,25 +209,39 @@ func _exit_tree() -> void:
 	set_process(false)
 
 
-func _process(_delta: float) -> void:
-	if _active_gen_task_id == -1:
-		set_process(false)
-		return
-	if not WorkerThreadPool.is_task_completed(_active_gen_task_id):
+func _process(delta: float) -> void:
+	if _active_gen_task_id != -1:
+		if not WorkerThreadPool.is_task_completed(_active_gen_task_id):
+			return
+		var completed_task: int = _active_gen_task_id
+		var holder: _AsyncGenResult = _active_gen_holder
+		_active_gen_task_id = -1
+		_active_gen_holder = null
+		WorkerThreadPool.wait_for_task_completion(completed_task)
+		if not _hazard_active:
+			set_process(false)
+		if not is_inside_tree() or holder == null or holder.request_id != _generation_request_id:
+			return
+		_loading_overlay.visible = false
+		_load_generated_level(holder.level)
 		return
 
-	var completed_task: int = _active_gen_task_id
-	var holder: _AsyncGenResult = _active_gen_holder
-	_active_gen_task_id = -1
-	_active_gen_holder = null
+	if _hazard_active and _state == GameState.READY:
+		var dt: float = minf(delta, 0.05)
+		_hazard_progress = clampf(_hazard_progress + dt / maxf(1.0, _hazard_duration_sec), 0.0, 1.0)
+		if _story_chamber_view != null:
+			var r: Rect2 = _board_view.get_chamber_local_rect()
+			if r.has_area():
+				_story_chamber_view.position = r.position
+				_story_chamber_view.size = r.size
+			_story_chamber_view.set_hazard_progress(_hazard_progress)
+		if _hazard_progress >= 1.0:
+			_hazard_active = false
+			set_process(false)
+			_handle_game_over()
+		return
+
 	set_process(false)
-	WorkerThreadPool.wait_for_task_completion(completed_task)
-
-	if not is_inside_tree() or holder == null or holder.request_id != _generation_request_id:
-		return
-
-	_loading_overlay.visible = false
-	_load_generated_level(holder.level)
 
 
 func _cancel_pending_generation() -> void:
@@ -311,6 +344,9 @@ func _show_home() -> void:
 	_hide_levels_popup()
 	if _infinite_map_view != null:
 		_infinite_map_view.hide_map()
+	_hazard_active = false
+	if _story_chamber_view != null:
+		_story_chamber_view.hide_chamber()
 	_loading_overlay.visible = false
 	_board_view.clear_board()
 	_set_gameplay_chrome_visible(false)
@@ -404,7 +440,7 @@ func _show_grids_picker() -> void:
 func _start_infinite_level(level_number: int) -> void:
 	_active_mode = "infinite"
 	_active_shape_id = ""
-	_current_level = maxi(1, level_number)
+	_current_level = InfiniteProgression.clamp_level(level_number)
 	var level: LevelData = _level_generator.generate_infinite_level(_current_level)
 	_load_generated_level(level)
 
@@ -560,6 +596,8 @@ func _reload_active_level() -> void:
 		_start_random_shape_level(_current_level)
 	elif _active_mode == "grid":
 		_start_grid_level(_active_grid_size.x, _active_grid_size.y, _current_level)
+	elif _active_mode == "story":
+		_start_story_level(_active_story_level)
 	else:
 		_start_infinite_level(_current_level)
 
@@ -589,6 +627,22 @@ func _load_generated_level(level: LevelData) -> void:
 	_board_state.load_level(level)
 	_apply_safe_area()
 	_board_view.build_board(level, get_viewport_rect().size)
+	if _active_mode == "story":
+		var spec: Dictionary = StoryProgression.get_level_spec(_active_story_level)
+		_board_view.story_chamber_rect = spec["chamber_rect"]
+		if _story_chamber_view != null:
+			var r: Rect2 = _board_view.get_chamber_local_rect()
+			_story_chamber_view.position = r.position
+			_story_chamber_view.size = r.size
+			_story_chamber_view.configure_event(_active_story_event, SaveManager.reduced_motion)
+		_hazard_progress = 0.0
+		_hazard_active = true
+		set_process(true)
+	else:
+		_board_view.story_chamber_rect = Rect2i()
+		_hazard_active = false
+		if _story_chamber_view != null:
+			_story_chamber_view.hide_chamber()
 	_update_hud(false)
 	_set_state(GameState.READY)
 
@@ -603,15 +657,24 @@ func _on_arrow_tapped(arrow_id: int) -> void:
 	if _board_state.try_remove_arrow(arrow_id):
 		_board_view.play_arrow_escape(arrow_id)
 		AudioManager.play_escape()
+		if _active_mode == "story" and _hazard_active:
+			_hazard_progress = maxf(0.0, _hazard_progress - _hazard_clear_relief)
+			if _story_chamber_view != null:
+				_story_chamber_view.set_hazard_progress(_hazard_progress)
+				_story_chamber_view.trigger_relief_pulse()
 		if _board_state.is_cleared():
 			_handle_level_cleared()
 	else:
 		_board_view.play_arrow_bump(arrow_id)
 		AudioManager.play_blocked()
 		_hearts = maxi(0, _hearts - 1)
+		if _active_mode == "story" and _hazard_active:
+			_hazard_progress = minf(1.0, _hazard_progress + _hazard_mistake_penalty)
+			if _story_chamber_view != null:
+				_story_chamber_view.set_hazard_progress(_hazard_progress)
 		_update_hud(true)
 		_vibrate_heart_loss()
-		if _hearts <= 0:
+		if _hearts <= 0 or (_active_mode == "story" and _hazard_progress >= 1.0):
 			_handle_game_over()
 
 
@@ -620,6 +683,60 @@ func _on_home_button_pressed() -> void:
 		return
 	AudioManager.play_ui_click()
 	_return_to_mode_origin()
+
+
+func _on_home_story_selected() -> void:
+	if _state != GameState.HOME:
+		return
+	AudioManager.play_ui_click()
+	_start_story_level(SaveManager.story_level_reached)
+
+
+func _start_story_level(story_level: int) -> void:
+	_active_mode = "story"
+	_active_story_level = maxi(1, story_level)
+	_current_level = _active_story_level
+	var spec: Dictionary = StoryProgression.get_level_spec(_active_story_level)
+	_active_story_event = int(spec["event_type"])
+	_hazard_duration_sec = float(spec["hazard_duration_sec"])
+	_hazard_mistake_penalty = float(spec["mistake_penalty_ratio"])
+	_hazard_clear_relief = float(spec["clear_relief_ratio"])
+	_hazard_progress = 0.0
+	_hazard_active = false
+
+	var grid_w: int = int(spec["width"])
+	var grid_h: int = int(spec["height"])
+	_transition_token += 1
+	_generation_request_id += 1
+	var req_id: int = _generation_request_id
+	if _active_gen_task_id != -1:
+		WorkerThreadPool.wait_for_task_completion(_active_gen_task_id)
+		_active_gen_task_id = -1
+		_active_gen_holder = null
+
+	_set_state(GameState.LOADING_LEVEL)
+	AudioManager.reset_streak()
+	_home_view.hide_view()
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_hide_levels_popup()
+	if _story_chamber_view != null:
+		_story_chamber_view.hide_chamber()
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+	_loading_label.text = GameConfig.TEXT_GENERATING_FMT % [grid_w, grid_h]
+	_loading_overlay.visible = true
+
+	var lvl_to_gen: int = _active_story_level
+	var holder: _AsyncGenResult = _AsyncGenResult.new()
+	holder.request_id = req_id
+	_active_gen_holder = holder
+	_active_gen_task_id = WorkerThreadPool.add_task(func() -> void:
+		var gen: LevelGenerator = LevelGenerator.new()
+		holder.level = gen.generate_story_level(lvl_to_gen)
+	)
+	set_process(true)
 
 
 func _on_home_infinite_selected() -> void:
@@ -689,7 +806,14 @@ func _on_restart_pressed() -> void:
 	if _state != GameState.READY:
 		return
 	AudioManager.play_ui_click()
-	_reload_active_level()
+	if _is_board_untouched():
+		_reload_active_level()
+		return
+	if SaveManager.spend_asset(EconomyConfig.AssetType.RETRY, 1):
+		_refresh_asset_hud()
+		_reload_active_level()
+	else:
+		_open_asset_store(EconomyConfig.AssetType.RETRY)
 
 
 func _on_hint_pressed() -> void:
@@ -697,8 +821,54 @@ func _on_hint_pressed() -> void:
 		return
 	AudioManager.play_ui_click()
 	var hint_id: int = _board_state.get_hint_arrow_id()
-	if hint_id != BoardState.EMPTY_CELL:
+	if hint_id == BoardState.EMPTY_CELL:
+		return
+	if _board_view._hinted_arrow_id != -1:
 		_board_view.show_hint(hint_id, SaveManager.reduced_motion)
+		return
+	if SaveManager.spend_asset(EconomyConfig.AssetType.HINT, 1):
+		_refresh_asset_hud()
+		_board_view.show_hint(hint_id, SaveManager.reduced_motion)
+	else:
+		_open_asset_store(EconomyConfig.AssetType.HINT)
+
+
+func _is_board_untouched() -> bool:
+	if _current_level_data == null:
+		return true
+	var untouched_arrows: bool = _board_state.get_remaining_count() == _current_level_data.arrows.size()
+	var full_hearts: bool = _hearts >= _max_hearts
+	var low_hazard: bool = _active_mode != "story" or _hazard_progress < 0.02
+	return untouched_arrows and full_hearts and low_hazard
+
+
+func _refresh_asset_hud() -> void:
+	if _hint_button != null:
+		_hint_button.text = "%s · %d" % [GameConfig.TEXT_BTN_HINT, SaveManager.get_asset_balance(EconomyConfig.AssetType.HINT)]
+	if _restart_button != null:
+		_restart_button.text = "%s · %d" % [GameConfig.TEXT_BTN_RESTART, SaveManager.get_asset_balance(EconomyConfig.AssetType.RETRY)]
+
+
+func _open_asset_store(asset_type: int) -> void:
+	if _asset_store_modal == null:
+		return
+	_hazard_active = false if _active_mode != "story" else _hazard_active
+	if _story_chamber_view != null:
+		_story_chamber_view.set_paused(true)
+	_state_before_overlay = _state
+	_asset_store_modal.open_for_asset(
+		asset_type,
+		SaveManager.get_asset_balance(EconomyConfig.AssetType.HINT),
+		SaveManager.get_asset_balance(EconomyConfig.AssetType.RETRY)
+	)
+	_set_state(GameState.OVERLAY_OPEN)
+
+
+func _on_asset_store_closed() -> void:
+	if _story_chamber_view != null and _active_mode == "story" and _hazard_active:
+		_story_chamber_view.set_paused(false)
+	_set_state(_state_before_overlay)
+	_refresh_asset_hud()
 
 
 func _on_reset_view_pressed() -> void:
@@ -718,6 +888,14 @@ func _handle_level_cleared() -> void:
 		return
 	_set_state(GameState.LEVEL_CLEARED)
 	var token: int = _transition_token
+	var is_first_clear: bool = _current_level >= SaveManager.highest_level_reached
+	var rewards: Dictionary = EconomyConfig.get_win_rewards(
+		_active_mode,
+		is_first_clear,
+		_hearts,
+		_active_random_difficulty_id
+	)
+	var granted: Dictionary = SaveManager.grant_assets(int(rewards["hints"]), int(rewards["retries"]))
 	if _active_mode == "shape":
 		SaveManager.record_shape_clear(_active_shape_id, _hearts)
 	elif _active_mode == "random_shapes":
@@ -726,8 +904,17 @@ func _handle_level_cleared() -> void:
 	elif _active_mode == "grid":
 		var grid_key: String = GridPresets.get_preset_key(_active_grid_size.x, _active_grid_size.y)
 		SaveManager.record_grid_clear(grid_key)
+	elif _active_mode == "story":
+		_hazard_active = false
+		if _story_chamber_view != null:
+			_story_chamber_view.trigger_rescue_win()
+		SaveManager.record_story_clear(_active_story_level)
 	elif _active_mode == "infinite":
 		SaveManager.record_infinite_clear(_current_level, _hearts)
+	_refresh_asset_hud()
+	var reward_note: String = ""
+	if int(granted["hints"]) > 0 or int(granted["retries"]) > 0:
+		reward_note = "\n+%d Hint · +%d Retry" % [int(granted["hints"]), int(granted["retries"])]
 	await get_tree().create_timer(GameConfig.LEVEL_CLEAR_DELAY).timeout
 	if not is_inside_tree() or token != _transition_token or _state != GameState.LEVEL_CLEARED:
 		return
@@ -735,28 +922,34 @@ func _handle_level_cleared() -> void:
 	if _active_mode == "shape":
 		var shape_name: String = _get_active_shape_display_name()
 		_show_popup(
-			GameConfig.TEXT_SHAPE_CLEARED_TITLE_FMT % [shape_name, _current_level],
+			(GameConfig.TEXT_SHAPE_CLEARED_TITLE_FMT % [shape_name, _current_level]) + reward_note,
 			GameConfig.TEXT_BTN_NEXT_PUZZLE,
 			PopupAction.NEXT_LEVEL
 		)
 	elif _active_mode == "random_shapes":
 		_show_popup(
-			GameConfig.TEXT_RANDOM_SHAPE_CLEARED_FMT % [
+			(GameConfig.TEXT_RANDOM_SHAPE_CLEARED_FMT % [
 				_active_random_shape_label,
 				_current_level,
-			],
+			]) + reward_note,
 			GameConfig.TEXT_BTN_NEXT_PUZZLE,
 			PopupAction.NEXT_LEVEL
 		)
 	elif _active_mode == "grid":
 		_show_popup(
-			GameConfig.TEXT_GRID_CLEARED_TITLE_FMT % [_active_grid_size.x, _active_grid_size.y],
+			(GameConfig.TEXT_GRID_CLEARED_TITLE_FMT % [_active_grid_size.x, _active_grid_size.y]) + reward_note,
 			GameConfig.TEXT_BTN_NEXT_GRID,
 			PopupAction.NEXT_LEVEL
 		)
+	elif _active_mode == "infinite" and InfiniteProgression.is_max_level(_current_level):
+		_show_popup(
+			("All %d Levels Cleared! More coming in a future update." % InfiniteProgression.MAX_LEVEL) + reward_note,
+			"Back to Map",
+			PopupAction.REPLAY_FROM_START
+		)
 	else:
 		_show_popup(
-			GameConfig.TEXT_CLEARED_FMT % _current_level,
+			(GameConfig.TEXT_CLEARED_FMT % _current_level) + reward_note,
 			GameConfig.TEXT_BTN_NEXT,
 			PopupAction.NEXT_LEVEL
 		)
@@ -802,10 +995,14 @@ func _update_hud(animate_heart_loss: bool = false) -> void:
 			_active_grid_size.y,
 			_current_level,
 		]
+	elif _active_mode == "story":
+		var meta: Dictionary = StoryProgression.get_event_meta(_active_story_event)
+		_level_label.text = "Story · Lv %d · %s" % [_active_story_level, str(meta["label"])]
 	else:
 		_level_label.text = GameConfig.TEXT_LEVEL_FMT % _current_level
 	_hearts_view.set_reduced_motion(SaveManager.reduced_motion)
 	_hearts_view.set_hearts(_hearts, _max_hearts, animate_heart_loss)
+	_refresh_asset_hud()
 
 
 func _show_popup(message: String, button_text: String, action: PopupAction) -> void:
@@ -970,6 +1167,12 @@ func handle_back_request() -> void:
 		return
 	_last_back_msec = now_msec
 
+	if _asset_store_modal != null and _asset_store_modal.visible:
+		AudioManager.play_ui_click()
+		_asset_store_modal.close_modal()
+		_on_asset_store_closed()
+		return
+
 	var quit_visible: bool = _quit_popup != null and _quit_popup.visible
 	var settings_visible: bool = _settings_popup != null and _settings_popup.visible
 	var levels_visible: bool = _levels_popup != null and _levels_popup.visible
@@ -1060,13 +1263,14 @@ func _on_action_button_pressed() -> void:
 				_start_random_shapes()
 			elif _active_mode == "grid":
 				_start_grid_level(_active_grid_size.x, _active_grid_size.y, _current_level + 1)
+			elif _active_mode == "story":
+				_start_story_level(_active_story_level + 1)
 			else:
 				_start_infinite_level(_current_level + 1)
 		PopupAction.RETRY_LEVEL:
 			_reload_active_level()
 		PopupAction.REPLAY_FROM_START:
-			SaveManager.set_current_level(1)
-			_start_infinite_level(1)
+			_show_infinite_map()
 		PopupAction.NONE:
 			pass
 

@@ -1,9 +1,19 @@
 class_name InfiniteProgression
 extends RefCounted
 
+const MAX_LEVEL: int = 200
+
+
+static func clamp_level(level_number: int) -> int:
+	return clampi(level_number, 1, MAX_LEVEL)
+
+
+static func is_max_level(level_number: int) -> bool:
+	return level_number >= MAX_LEVEL
+
 
 static func get_level_spec(level_number: int) -> Dictionary:
-	var safe_level: int = maxi(1, level_number)
+	var safe_level: int = clamp_level(level_number)
 	var width: int = 5
 	var height: int = 5
 	var min_len: int = 2

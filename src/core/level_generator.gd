@@ -362,6 +362,31 @@ func generate_random_shape_level(
 	)
 
 
+func generate_story_level(story_level: int) -> LevelData:
+	var spec: Dictionary = StoryProgression.get_level_spec(story_level)
+	var safe_level: int = int(spec["story_level"])
+	var width: int = int(spec["width"])
+	var height: int = int(spec["height"])
+	var chamber: Rect2i = spec["chamber_rect"]
+	var chamber_mask: PackedByteArray = StoryProgression.build_chamber_mask(width, height, chamber)
+	var base_seed: int = int(spec["seed"])
+	return _generate_with_retries(
+		safe_level,
+		width,
+		height,
+		chamber_mask,
+		"story",
+		"story_%d" % safe_level,
+		base_seed,
+		3,
+		VERY_LONG_MAX_LENGTH,
+		0.96,
+		0.93,
+		chamber_mask,
+		chamber
+	)
+
+
 func generate_grid_level(p_width: int, p_height: int, seed_index: int = 1) -> LevelData:
 	var width: int = GridPresets.clamp_grid_size(p_width)
 	var height: int = GridPresets.clamp_grid_size(p_height)
@@ -421,7 +446,8 @@ func _generate_with_retries(
 	max_len: int,
 	target_coverage: float,
 	min_coverage: float,
-	output_mask: PackedByteArray
+	output_mask: PackedByteArray,
+	blocked_rect: Rect2i = Rect2i()
 ) -> LevelData:
 	var active_mask: PackedByteArray = playable_mask
 	if active_mask.is_empty():
@@ -460,7 +486,8 @@ func _generate_with_retries(
 			max_len,
 			target_coverage,
 			border_mask,
-			rng
+			rng,
+			blocked_rect
 		)
 		var candidate_arrows: Array[ArrowData] = result["arrows"]
 		var filled_cells: int = int(result["filled_cells"])
@@ -737,7 +764,8 @@ func _collect_peel_candidates(
 	unocc_col_hi: PackedInt64Array,
 	candidate_heads: PackedInt32Array,
 	candidate_dirs: PackedInt32Array,
-	candidate_is_sharp: PackedByteArray
+	candidate_is_sharp: PackedByteArray,
+	blocked_rect: Rect2i = Rect2i()
 ) -> int:
 	var candidate_count: int = 0
 	for head_idx: int in boundary_cells:
@@ -773,7 +801,10 @@ func _collect_peel_candidates(
 			if DIR_DX[candidate_dir] == direction_x and DIR_DY[candidate_dir] == direction_y:
 				dir_id = candidate_dir
 				break
-		if dir_id < 0 or not _is_peel_ray_clear(
+		if dir_id < 0 or (
+			blocked_rect.has_area()
+			and StoryProgression.ray_intersects_rect(Vector2i(head_x, head_y), DIR_VECS[dir_id], blocked_rect)
+		) or not _is_peel_ray_clear(
 			head_x,
 			head_y,
 			dir_id,
@@ -817,7 +848,10 @@ func _collect_peel_candidates(
 				continue
 			if sharp_tip_mask[neck_idx] != 0 or sharp_neck_counts[neck_idx] > 0:
 				continue
-			if not _is_peel_ray_clear(
+			if (
+				blocked_rect.has_area()
+				and StoryProgression.ray_intersects_rect(Vector2i(head_x, head_y), DIR_VECS[dir_id], blocked_rect)
+			) or not _is_peel_ray_clear(
 				head_x,
 				head_y,
 				dir_id,
@@ -897,7 +931,8 @@ func _attempt_generate(
 	max_len: int,
 	target_coverage: float,
 	border_mask: PackedByteArray,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	blocked_rect: Rect2i = Rect2i()
 ) -> Dictionary:
 	var area: int = width * height
 	var has_border_phase: bool = border_mask.size() == area and area > 0
@@ -1151,7 +1186,8 @@ func _attempt_generate(
 					unocc_col_hi,
 					cand_heads,
 					cand_dirs,
-					cand_is_sharp
+					cand_is_sharp,
+					blocked_rect
 				)
 				if cand_count > 0:
 					break
@@ -1476,7 +1512,10 @@ func _attempt_generate(
 					var neck_idx: int = neck_y * width + neck_x
 					if playable_mask[neck_idx] == 0 or occupancy[neck_idx] != EMPTY_CELL:
 						continue
-					if not _is_peel_ray_clear(
+					if (
+				blocked_rect.has_area()
+				and StoryProgression.ray_intersects_rect(Vector2i(head_x, head_y), DIR_VECS[dir_id], blocked_rect)
+			) or not _is_peel_ray_clear(
 						head_x,
 						head_y,
 						dir_id,

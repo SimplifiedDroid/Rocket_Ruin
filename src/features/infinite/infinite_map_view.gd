@@ -288,6 +288,9 @@ class _InfiniteMapCanvas extends Control:
 		if owner_view._loaded_start_page == 0 and proposed_y > max_scroll:
 			_scroll_y = max_scroll
 			_overscroll_y = clampf(_overscroll_y - dy * OVERSCROLL_RESISTANCE, -MAX_OVERSCROLL_PX, MAX_OVERSCROLL_PX)
+		elif owner_view._loaded_end_page >= InfiniteMapLayout.get_max_page_index() and proposed_y < 0.0:
+			_scroll_y = 0.0
+			_overscroll_y = clampf(_overscroll_y - dy * OVERSCROLL_RESISTANCE, -MAX_OVERSCROLL_PX, MAX_OVERSCROLL_PX)
 		else:
 			_overscroll_y = 0.0
 			_scroll_y = proposed_y
@@ -388,6 +391,17 @@ class _InfiniteMapCanvas extends Control:
 			var is_unlocked_seg: bool = lvl < highest
 			var spine_col: Color = Color(0.25882354, 0.8745098, 1.0, 0.55) if is_unlocked_seg else Color("#2A4063")
 			draw_polyline(_scratch_seg, spine_col, 4.0, false)
+
+		# Cap banner above final level (MAX_LEVEL)
+		if bounds.y == InfiniteProgression.MAX_LEVEL and max_level == InfiniteProgression.MAX_LEVEL:
+			var cap_y: float = InfiniteMapLayout.get_cap_banner_y(bounds.x, bounds.y) - effective_scroll
+			var cap_pill_w: float = 280.0
+			var cap_pill_h: float = 34.0
+			var cap_rect: Rect2 = Rect2((size.x - cap_pill_w) * 0.5, cap_y - cap_pill_h * 0.5, cap_pill_w, cap_pill_h)
+			draw_rect(cap_rect, GameConfig.SURFACE_PANEL, true)
+			draw_rect(cap_rect, GameConfig.SURFACE_BORDER, false, 1.5)
+			if font != null:
+				draw_string(font, Vector2(cap_rect.position.x, cap_rect.position.y + 22.0), "More Levels Coming Soon", HORIZONTAL_ALIGNMENT_CENTER, cap_pill_w, 16, Color("#94A3B8"))
 
 		# Visible nodes
 		for lvl: int in range(min_level, max_level + 1):
@@ -512,13 +526,23 @@ func show_map(
 	_loaded_end_page = _loaded_start_page
 	visible = true
 
+	var is_all_cleared: bool = _highest_level > InfiniteProgression.MAX_LEVEL
+	var display_target: int = InfiniteProgression.clamp_level(_highest_level)
 	if _best_pill_label != null:
-		_best_pill_label.text = "Best · Lv %d" % _highest_level
+		_best_pill_label.text = (
+			"Best · %d/%d" % [InfiniteProgression.MAX_LEVEL, InfiniteProgression.MAX_LEVEL]
+			if is_all_cleared
+			else "Best · Lv %d" % _highest_level
+		)
 	if _play_frontier_btn != null:
-		_play_frontier_btn.text = "Play Level %d" % _highest_level
+		_play_frontier_btn.text = (
+			"Replay Level %d" % InfiniteProgression.MAX_LEVEL
+			if is_all_cleared
+			else "Play Level %d" % display_target
+		)
 
 	if _canvas != null:
-		_canvas.center_on_level(_highest_level)
+		_canvas.center_on_level(display_target)
 		_canvas.sync_process_state()
 
 
@@ -605,5 +629,5 @@ func _build_ui() -> void:
 	_play_frontier_btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	_play_frontier_btn.add_theme_font_size_override("font_size", 24)
 	UIStyles.apply_button_style(_play_frontier_btn, UIStyles.ButtonVariant.PRIMARY)
-	_play_frontier_btn.pressed.connect(func() -> void: level_selected.emit(_highest_level))
+	_play_frontier_btn.pressed.connect(func() -> void: level_selected.emit(InfiniteProgression.clamp_level(_highest_level)))
 	bottom_wrap.add_child(_play_frontier_btn)

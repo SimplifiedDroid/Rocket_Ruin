@@ -22,6 +22,10 @@ var shape_cleared_count_by_id: Dictionary[String, int] = {}
 var shapes_cleared: Dictionary[String, int] = {}
 var shape_best_hearts_by_id: Dictionary[String, int] = {}
 var shape_difficulty_clears: Dictionary[String, int] = {}
+var story_level_reached: int = 1
+var story_clears: int = 0
+var hint_balance: int = EconomyConfig.STARTING_HINTS
+var retry_balance: int = EconomyConfig.STARTING_RETRIES
 var grids_cleared: Dictionary[String, int] = {}
 
 var sound_enabled: bool = true
@@ -163,6 +167,16 @@ func load_save(p_path: String = "") -> void:
 				shapes_cleared[shape_key] = maxi(int(shapes_cleared.get(shape_key, 0)), c_val)
 				shape_cleared_count_by_id[shape_key] = shapes_cleared[shape_key]
 
+	var raw_story_lvl: Variant = config.get_value("story", "story_level_reached", 1)
+	story_level_reached = maxi(1, _parse_int_value(raw_story_lvl, 1))
+	var raw_story_clears: Variant = config.get_value("story", "story_clears", 0)
+	story_clears = maxi(0, _parse_int_value(raw_story_clears, 0))
+
+	var raw_hints: Variant = config.get_value("economy", "hint_balance", EconomyConfig.STARTING_HINTS)
+	hint_balance = clampi(_parse_int_value(raw_hints, EconomyConfig.STARTING_HINTS), 0, EconomyConfig.MAX_ASSET_BALANCE)
+	var raw_retries: Variant = config.get_value("economy", "retry_balance", EconomyConfig.STARTING_RETRIES)
+	retry_balance = clampi(_parse_int_value(raw_retries, EconomyConfig.STARTING_RETRIES), 0, EconomyConfig.MAX_ASSET_BALANCE)
+
 	var raw_grids_cleared: Variant = config.get_value(SECTION_GRIDS, "grids_cleared", {})
 	if raw_grids_cleared is Dictionary:
 		var gc_dict: Dictionary = raw_grids_cleared
@@ -239,6 +253,11 @@ func save(p_path: String = "") -> void:
 		serialized_shape_cleared[shape_key] = shapes_cleared[shape_key]
 	config.set_value(SECTION_SHAPES, "shape_cleared_count_by_id", serialized_shape_cleared)
 	config.set_value(SECTION_SHAPES, "shapes_cleared", serialized_shape_cleared)
+
+	config.set_value("story", "story_level_reached", story_level_reached)
+	config.set_value("story", "story_clears", story_clears)
+	config.set_value("economy", "hint_balance", hint_balance)
+	config.set_value("economy", "retry_balance", retry_balance)
 
 	var serialized_grids_cleared: Dictionary = {}
 	for grid_key: String in grids_cleared:
@@ -394,6 +413,48 @@ func record_shape_difficulty_clear(difficulty_id: String) -> void:
 	save()
 
 
+func record_story_clear(story_level: int) -> void:
+	var cleared_lvl: int = maxi(1, story_level)
+	story_clears += 1
+	story_level_reached = maxi(story_level_reached, cleared_lvl + 1)
+	save()
+
+
+func get_asset_balance(asset_type: int) -> int:
+	if asset_type == EconomyConfig.AssetType.HINT:
+		return hint_balance
+	if asset_type == EconomyConfig.AssetType.RETRY:
+		return retry_balance
+	return 0
+
+
+func can_spend_asset(asset_type: int, amount: int = 1) -> bool:
+	return amount > 0 and get_asset_balance(asset_type) >= amount
+
+
+func spend_asset(asset_type: int, amount: int = 1) -> bool:
+	if not can_spend_asset(asset_type, amount):
+		return false
+	if asset_type == EconomyConfig.AssetType.HINT:
+		hint_balance -= amount
+	elif asset_type == EconomyConfig.AssetType.RETRY:
+		retry_balance -= amount
+	save()
+	return true
+
+
+func grant_assets(hints: int, retries: int) -> Dictionary:
+	var old_h: int = hint_balance
+	var old_r: int = retry_balance
+	hint_balance = clampi(hint_balance + maxi(0, hints), 0, EconomyConfig.MAX_ASSET_BALANCE)
+	retry_balance = clampi(retry_balance + maxi(0, retries), 0, EconomyConfig.MAX_ASSET_BALANCE)
+	var granted_h: int = hint_balance - old_h
+	var granted_r: int = retry_balance - old_r
+	if granted_h > 0 or granted_r > 0:
+		save()
+	return {"hints": granted_h, "retries": granted_r}
+
+
 func get_grid_clear_count(grid_key: String) -> int:
 	if grid_key.is_empty():
 		return 0
@@ -419,6 +480,10 @@ func reset_progress() -> void:
 	shapes_cleared.clear()
 	shape_best_hearts_by_id.clear()
 	shape_difficulty_clears.clear()
+	story_level_reached = 1
+	story_clears = 0
+	hint_balance = EconomyConfig.STARTING_HINTS
+	retry_balance = EconomyConfig.STARTING_RETRIES
 	grids_cleared.clear()
 	save()
 
@@ -436,6 +501,10 @@ func _apply_defaults() -> void:
 	shapes_cleared.clear()
 	shape_best_hearts_by_id.clear()
 	shape_difficulty_clears.clear()
+	story_level_reached = 1
+	story_clears = 0
+	hint_balance = EconomyConfig.STARTING_HINTS
+	retry_balance = EconomyConfig.STARTING_RETRIES
 	grids_cleared.clear()
 	sound_enabled = true
 	haptics_enabled = true

@@ -4,6 +4,8 @@ extends RefCounted
 const LEVEL_PATH_TEMPLATE: String = "res://data/levels/level_%03d.json"
 const DEFAULT_HEARTS: int = 3
 const ENABLE_GRIDS_MODE: bool = false
+const STORY_ARROW_STROKE_RATIO: float = 0.28
+const TEXT_MODE_STORY: String = "Story"
 
 enum ShapeDifficulty {
 	EASY,

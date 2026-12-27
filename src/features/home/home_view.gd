@@ -8,6 +8,7 @@ signal shape_selected(shape_id: String)
 signal random_shapes_selected
 signal grids_menu_requested
 signal grid_selected(width: int, height: int)
+signal story_selected
 signal settings_requested
 signal back_to_home_requested
 
@@ -21,6 +22,7 @@ var _infinite_btn: Button = null
 var _infinite_sub_label: Label = null
 var _shapes_btn: Button = null
 var _shapes_sub_label: Label = null
+var _story_btn: Button = null
 var _grids_btn: Button = null
 var _picker_back_btn: Button = null
 var _shape_grid: GridContainer = null
@@ -262,6 +264,14 @@ func _build_home_page() -> void:
 	)
 	_shapes_btn.pressed.connect(_on_shapes_pressed)
 	column.add_child(_shapes_btn)
+
+	_story_btn = _create_mode_card(
+		GameConfig.TEXT_MODE_STORY,
+		"",
+		UIStyles.ButtonVariant.SECONDARY
+	)
+	_story_btn.pressed.connect(func() -> void: story_selected.emit())
+	column.add_child(_story_btn)
 
 	_grids_btn = _create_mode_card(
 		GameConfig.TEXT_MODE_GRIDS,

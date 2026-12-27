@@ -6,7 +6,8 @@ const MAX_LOADED_PAGES: int = 2
 const PREFETCH_TRIGGER_RATIO: float = 0.5
 const VERTICAL_STEP: float = 112.0
 const MILESTONE_EXTRA_GAP: float = 76.0
-const TOP_PADDING: float = 120.0
+const TOP_PADDING: float = 160.0
+const CAP_BANNER_EXTRA_TOP_PADDING: float = 96.0
 const BOTTOM_PADDING: float = 220.0
 const INTER_TIER_MILESTONES: Array[int] = [4, 9, 16, 26]
 
@@ -44,15 +45,39 @@ static func get_vertical_distance(
 	)
 
 
+static func get_max_page_index() -> int:
+	return maxi(0, (InfiniteProgression.MAX_LEVEL - 1) / PAGE_SIZE)
+
+
 static func get_page_index_for_level(level_number: int) -> int:
-	return maxi(0, (maxi(1, level_number) - 1) / PAGE_SIZE)
+	var safe_level: int = InfiniteProgression.clamp_level(level_number)
+	return maxi(0, (safe_level - 1) / PAGE_SIZE)
 
 
 static func get_page_bounds(page_index: int) -> Vector2i:
-	var safe_page: int = maxi(0, page_index)
+	var safe_page: int = clampi(page_index, 0, get_max_page_index())
 	var start_level: int = safe_page * PAGE_SIZE + 1
-	var end_level: int = start_level + PAGE_SIZE - 1
+	var end_level: int = mini(start_level + PAGE_SIZE - 1, InfiniteProgression.MAX_LEVEL)
 	return Vector2i(start_level, end_level)
+
+
+static func get_cap_banner_y(
+	start_level: int,
+	end_level: int,
+	vertical_step: float = VERTICAL_STEP,
+	top_padding: float = TOP_PADDING,
+	bottom_padding: float = BOTTOM_PADDING
+) -> float:
+	var node_end: Vector2 = get_node_position_in_window(
+		end_level,
+		start_level,
+		end_level,
+		MIN_CANVAS_WIDTH,
+		vertical_step,
+		top_padding,
+		bottom_padding
+	)
+	return node_end.y - 86.0
 
 
 static func get_window_height(
@@ -165,7 +190,8 @@ static func evaluate_pagination(
 	var scroll_delta_y: float = 0.0
 	var changed: bool = false
 
-	if center_level >= end_page_start + trigger_offset:
+	var max_page: int = get_max_page_index()
+	if safe_end_page < max_page and center_level >= end_page_start + trigger_offset:
 		new_end_page = safe_end_page + 1
 		var new_end_level: int = get_page_bounds(new_end_page).y
 		scroll_delta_y = get_vertical_distance(end_level, new_end_level, vertical_step)
