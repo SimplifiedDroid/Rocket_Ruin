@@ -3,6 +3,71 @@ extends RefCounted
 
 const LEVEL_PATH_TEMPLATE: String = "res://data/levels/level_%03d.json"
 const DEFAULT_HEARTS: int = 3
+const ENABLE_GRIDS_MODE: bool = false
+
+enum ShapeDifficulty {
+	EASY,
+	HARD,
+	EXTREME,
+	GOD,
+}
+
+
+static func get_all_shape_difficulties() -> Array[int]:
+	return [
+		ShapeDifficulty.EASY,
+		ShapeDifficulty.HARD,
+		ShapeDifficulty.EXTREME,
+		ShapeDifficulty.GOD,
+	]
+
+
+static func get_shape_difficulty_spec(difficulty: int) -> Dictionary:
+	match difficulty:
+		ShapeDifficulty.EASY:
+			return {
+				"id": "easy",
+				"label": "Easy",
+				"scale": 0.75,
+				"badge_color": Color("#76BA8E"),
+				"border_max_len": 8,
+				"max_large_area_share": 0.12,
+				"allow_very_long": false,
+				"tier_weights": [0.35, 0.40, 0.20, 0.05, 0.0],
+			}
+		ShapeDifficulty.EXTREME:
+			return {
+				"id": "extreme",
+				"label": "Extreme",
+				"scale": 1.35,
+				"badge_color": Color("#DF8B4D"),
+				"border_max_len": 24,
+				"max_large_area_share": 0.45,
+				"allow_very_long": true,
+				"tier_weights": [0.08, 0.22, 0.34, 0.26, 0.10],
+			}
+		ShapeDifficulty.GOD:
+			return {
+				"id": "god",
+				"label": "God",
+				"scale": 1.70,
+				"badge_color": Color("#E06366"),
+				"border_max_len": 32,
+				"max_large_area_share": 0.52,
+				"allow_very_long": true,
+				"tier_weights": [0.05, 0.15, 0.28, 0.32, 0.20],
+			}
+		_:
+			return {
+				"id": "hard",
+				"label": "Hard",
+				"scale": 1.00,
+				"badge_color": Color("#DEC06E"),
+				"border_max_len": 18,
+				"max_large_area_share": 0.35,
+				"allow_very_long": true,
+				"tier_weights": [0.16, 0.28, 0.30, 0.18, 0.08],
+			}
 
 # Rocket Ruin Brand Palette Tokens
 const BG_COLOR: Color = Color("#0D192B")
@@ -12,11 +77,39 @@ const BOARD_SURFACE: Color = Color("#1B2B44")
 const BOARD_BORDER: Color = Color("#2B4060")
 const BOARD_TILE_BG: Color = Color("#223656")
 const BOARD_TILE_BORDER: Color = Color("#314C75")
+const SHAPE_BOARD_BG: Color = Color("#FAFAFA")
+const SHAPE_BOARD_BORDER: Color = Color("#D8DEE9")
+const SHAPE_ARROW_COLOR: Color = Color("#1A202C")
+const SHAPE_DOT_COLOR: Color = Color("#94A3B8")
+const SHAPE_DOT_ALPHA: float = 0.16
+const SHAPE_HINT_COLOR: Color = Color("#2563EB")
+const SHAPE_BLOCKED_COLOR: Color = Color("#DC2626")
 const SHAPE_PREVIEW_TILE: Color = Color("#42DFFF")
 const SHAPE_PREVIEW_VOID: Color = Color(0.08, 0.14, 0.23, 0.45)
 const RUNE_CYAN: Color = Color("#42DFFF")
 const TEXT_PRIMARY: Color = Color("#F3F6FC")
 const TEXT_MUTED: Color = Color("#8FA4C4")
+
+enum LengthTier {
+	VERY_SHORT,
+	SHORT,
+	MEDIUM,
+	LONG,
+	VERY_LONG,
+}
+
+const ARROW_VERY_SHORT_COLOR: Color = Color("#74B3CE")
+const ARROW_SHORT_COLOR: Color = Color("#76BA8E")
+const ARROW_MEDIUM_COLOR: Color = Color("#DEC06E")
+const ARROW_LONG_COLOR: Color = Color("#DF8B4D")
+const ARROW_VERY_LONG_COLOR: Color = Color("#E06366")
+const ARROW_TIER_COLORS: Array[Color] = [
+	ARROW_VERY_SHORT_COLOR,
+	ARROW_SHORT_COLOR,
+	ARROW_MEDIUM_COLOR,
+	ARROW_LONG_COLOR,
+	ARROW_VERY_LONG_COLOR,
+]
 
 const PALETTE: Array[Color] = [
 	Color("#2B9E98"), # Teal
@@ -28,8 +121,9 @@ const PALETTE: Array[Color] = [
 
 const DOT_COLOR: Color = Color(0.25882354, 0.8745098, 1.0, 0.22)
 const DOT_CORE_COLOR: Color = Color(0.25882354, 0.8745098, 1.0, 0.42)
-const ERROR_COLOR: Color = Color("#E55353")
-const HINT_COLOR: Color = RUNE_CYAN
+const ERROR_COLOR: Color = Color("#FF3B3B")
+const BLOCKED_IMPACT_COLOR: Color = Color("#FFE4E4")
+const HINT_COLOR: Color = Color("#F8FAFC")
 
 const HEART_ACTIVE_HIGHLIGHT: Color = Color(1.0, 0.65, 0.65, 0.55)
 const HEART_ACTIVE_BORDER: Color = Color("#B53538")
@@ -53,7 +147,7 @@ const BTN_SECONDARY_BORDER: Color = Color("#2A4063")
 const BTN_DANGER_BG: Color = Color("#9B3439")
 const BTN_DANGER_HOVER: Color = Color("#BD3F45")
 const BTN_DANGER_PRESSED: Color = Color("#762428")
-const BTN_DANGER_BORDER: Color = Color("#E55353")
+const BTN_DANGER_BORDER: Color = ERROR_COLOR
 
 const BOARD_MARGIN_X: float = 72.0
 const BOARD_TOP_INSET: float = 150.0
@@ -62,8 +156,17 @@ const SAFE_AREA_HUD_GAP: float = 16.0
 const BOARD_HUD_GAP: float = 28.0
 const BOARD_BOTTOM_SAFE_GAP: float = 32.0
 const BOARD_CORNER_RADIUS: int = 18
+const BOARD_CELL_GAP: float = 0.0
+const BOARD_CARD_PADDING_RATIO: float = 0.35
+const ARROW_STROKE_RATIO: float = 0.22
+const ARROW_TAIL_EXTEND_RATIO: float = 0.24
+const ARROW_HEAD_REACH_RATIO: float = 0.38
+const ARROW_HEAD_WIDTH_RATIO: float = 0.62
+const ARROW_HEAD_LENGTH_RATIO: float = 0.40
+const SILHOUETTE_DOT_ALPHA: float = 0.08
+const GRID_DOT_ALPHA: float = 0.18
 
-const LINE_WIDTH_RATIO: float = 0.22
+const LINE_WIDTH_RATIO: float = ARROW_STROKE_RATIO
 const DOT_RADIUS_RATIO: float = 0.048
 const TAP_TOLERANCE_CELLS: float = 0.65
 const BUMP_DISTANCE_CELLS: float = 0.28
@@ -124,6 +227,10 @@ const TEXT_SHAPE_PICKER_TITLE: String = "Shapes (10×10)"
 const TEXT_SHAPE_CLEARED_FMT: String = "Cleared: %d"
 const TEXT_SHAPE_HUD_FMT: String = "%s #%d"
 const TEXT_SHAPE_CLEARED_TITLE_FMT: String = "%s #%d Cleared!"
+const TEXT_RANDOM_SHAPES: String = "Shapes"
+const TEXT_RANDOM_SHAPES_SUB: String = ""
+const TEXT_RANDOM_SHAPE_HUD_FMT: String = "Shapes · %s #%d"
+const TEXT_RANDOM_SHAPE_CLEARED_FMT: String = "Shapes · %s #%d Cleared!"
 
 const TEXT_GRIDS_TITLE: String = "Grids"
 const TEXT_GRID_PRESET_FMT: String = "%d×%d — %s"
@@ -147,3 +254,33 @@ const TEXT_SETTINGS_VERSION_FMT: String = "Rocket Ruin v%s"
 const TEXT_TOGGLE_ON: String = "ON"
 const TEXT_TOGGLE_OFF: String = "OFF"
 const TEXT_BTN_CLOSE: String = "Close"
+
+
+static func get_arrow_tier_color(cell_count: int) -> Color:
+	return get_color_for_length(cell_count)
+
+
+static func get_color_for_length(cell_count: int) -> Color:
+	if cell_count <= 3:
+		return ARROW_TIER_COLORS[LengthTier.VERY_SHORT]
+	if cell_count <= 6:
+		return ARROW_TIER_COLORS[LengthTier.SHORT]
+	if cell_count <= 12:
+		return ARROW_TIER_COLORS[LengthTier.MEDIUM]
+	if cell_count <= 22:
+		return ARROW_TIER_COLORS[LengthTier.LONG]
+	return ARROW_TIER_COLORS[LengthTier.VERY_LONG]
+
+
+static func get_arrow_color(cell_count: int, is_shape_board: bool) -> Color:
+	if is_shape_board:
+		return SHAPE_ARROW_COLOR
+	return get_color_for_length(cell_count)
+
+
+static func get_hint_color(is_shape_board: bool) -> Color:
+	return SHAPE_HINT_COLOR if is_shape_board else HINT_COLOR
+
+
+static func get_blocked_color(is_shape_board: bool) -> Color:
+	return SHAPE_BLOCKED_COLOR if is_shape_board else ERROR_COLOR

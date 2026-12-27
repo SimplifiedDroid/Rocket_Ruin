@@ -1,8 +1,11 @@
 class_name GameController
 extends Node2D
 
+const BACK_DEBOUNCE_MSEC: int = 150
+
 enum GameState {
 	HOME,
+	INFINITE_MAP,
 	SHAPE_SELECT,
 	GRID_SELECT,
 	LOADING_LEVEL,
@@ -68,10 +71,21 @@ enum PopupAction {
 
 var _board_state: BoardState = BoardState.new()
 var _level_generator: LevelGenerator = LevelGenerator.new()
+var _infinite_map_view: InfiniteMapView = null
 var _state: GameState = GameState.HOME
 var _state_before_overlay: GameState = GameState.HOME
 var _active_mode: String = "infinite"
 var _active_shape_id: String = ""
+var _active_random_shape_id: String = ""
+var _active_random_shape_label: String = ""
+var _active_random_shape_mask: PackedByteArray = PackedByteArray()
+var _active_random_shape_width: int = 0
+var _active_random_shape_height: int = 0
+var _active_random_difficulty: int = GameConfig.ShapeDifficulty.HARD
+var _active_random_difficulty_id: String = "hard"
+var _active_random_difficulty_label: String = "Hard"
+var _previous_random_shape_id: String = ""
+var _random_shape_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _active_grid_size: Vector2i = Vector2i(9, 9)
 var _current_level: int = 1
 var _current_level_data: LevelData = null
@@ -80,6 +94,7 @@ var _max_hearts: int = GameConfig.DEFAULT_HEARTS
 var _pending_action: PopupAction = PopupAction.NONE
 var _transition_token: int = 0
 var _generation_request_id: int = 0
+var _last_back_msec: int = -1000
 var _syncing_settings: bool = false
 var _active_gen_task_id: int = -1
 var _active_gen_holder: _AsyncGenResult = null
@@ -97,7 +112,7 @@ var _base_bottom_bar_right: float = -48.0
 
 func _ready() -> void:
 	set_process(false)
-	get_tree().set_auto_accept_quit(false)
+	get_tree().set_quit_on_go_back(false)
 
 	_base_top_bar_top = _top_bar.offset_top
 	_base_top_bar_height = maxf(1.0, _top_bar.offset_bottom - _top_bar.offset_top)
@@ -129,6 +144,7 @@ func _ready() -> void:
 	_levels_close_button.text = GameConfig.TEXT_BTN_CLOSE
 
 	_apply_theme()
+	_random_shape_rng.randomize()
 
 	_board_view.arrow_tapped.connect(_on_arrow_tapped)
 	_board_view.zoom_changed.connect(_on_board_zoom_changed)
@@ -148,10 +164,18 @@ func _ready() -> void:
 	_home_view.levels_menu_requested.connect(_on_home_levels_requested)
 	_home_view.shapes_menu_requested.connect(_on_home_shapes_menu_requested)
 	_home_view.shape_selected.connect(_on_home_shape_selected)
+	_home_view.random_shapes_selected.connect(_on_home_random_shapes_selected)
 	_home_view.grids_menu_requested.connect(_on_home_grids_menu_requested)
 	_home_view.grid_selected.connect(_on_home_grid_selected)
 	_home_view.settings_requested.connect(_on_home_settings_requested)
 	_home_view.back_to_home_requested.connect(_on_home_back_requested)
+	_infinite_map_view = InfiniteMapView.new()
+	_home_view.get_parent().add_child(_infinite_map_view)
+	_infinite_map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_infinite_map_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_infinite_map_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_infinite_map_view.level_selected.connect(_on_infinite_map_level_selected)
+	_infinite_map_view.back_requested.connect(_on_infinite_map_back_requested)
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
 
 	_apply_safe_area()
@@ -194,13 +218,27 @@ func _cancel_pending_generation() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		_handle_back_request()
+		handle_back_request()
 	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		SaveManager.flush_if_dirty()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		SaveManager.flush_if_dirty()
 		if is_inside_tree():
 			get_tree().quit()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed(&"ui_cancel"):
+		handle_back_request()
+		if is_inside_tree():
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey:
+		var key_event: InputEventKey = event
+		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+			handle_back_request()
+			if is_inside_tree():
+				get_viewport().set_input_as_handled()
 
 
 func _apply_theme() -> void:
@@ -271,11 +309,56 @@ func _show_home() -> void:
 	_hide_quit_popup()
 	_hide_settings_popup()
 	_hide_levels_popup()
+	if _infinite_map_view != null:
+		_infinite_map_view.hide_map()
 	_loading_overlay.visible = false
 	_board_view.clear_board()
 	_set_gameplay_chrome_visible(false)
-	_home_view.show_home(SaveManager.current_level, SaveManager.highest_level_reached)
+	_home_view.show_home(
+		SaveManager.current_level,
+		SaveManager.highest_level_reached,
+		SaveManager.get_shape_clear_count("random")
+	)
 	_set_state(GameState.HOME)
+
+
+func _show_infinite_map() -> void:
+	if _state == GameState.INFINITE_MAP:
+		return
+	_transition_token += 1
+	_cancel_pending_generation()
+	AudioManager.reset_streak()
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_hide_levels_popup()
+	_home_view.hide_view()
+	_loading_overlay.visible = false
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+	if _infinite_map_view != null:
+		_infinite_map_view.show_map(
+			SaveManager.highest_level_reached,
+			SaveManager.infinite_level_stars,
+			SaveManager.reduced_motion
+		)
+	_set_state(GameState.INFINITE_MAP)
+
+
+func _on_infinite_map_level_selected(level_number: int) -> void:
+	if _state != GameState.INFINITE_MAP:
+		return
+	AudioManager.play_ui_click()
+	if _infinite_map_view != null:
+		_infinite_map_view.hide_map()
+	_start_infinite_level(level_number)
+
+
+func _on_infinite_map_back_requested() -> void:
+	if _state != GameState.INFINITE_MAP:
+		return
+	AudioManager.play_ui_click()
+	_show_home()
 
 
 func _show_shape_picker() -> void:
@@ -293,11 +376,17 @@ func _show_shape_picker() -> void:
 	var cleared_counts: Dictionary[String, int] = {}
 	for shape: ShapeDefinition in shapes:
 		cleared_counts[shape.id] = SaveManager.get_shape_clear_count(shape.id)
-	_home_view.show_shape_picker(shapes, cleared_counts)
+	_home_view.show_shape_picker(
+		shapes,
+		cleared_counts,
+		SaveManager.get_shape_clear_count("random")
+	)
 	_set_state(GameState.SHAPE_SELECT)
 
 
 func _show_grids_picker() -> void:
+	if not GameConfig.ENABLE_GRIDS_MODE:
+		return
 	_transition_token += 1
 	_cancel_pending_generation()
 	AudioManager.reset_streak()
@@ -332,7 +421,46 @@ func _start_shape_level(shape_id: String, puzzle_index: int = -1) -> void:
 	_load_generated_level(level)
 
 
+func _start_random_shapes() -> void:
+	var shape: Dictionary = ShapeMasks.pick_random_shape_challenge(
+		_random_shape_rng,
+		_previous_random_shape_id
+	)
+	if shape.is_empty():
+		push_error("GameController: Shapes silhouette pool is empty.")
+		_show_home()
+		return
+	_active_random_shape_id = str(shape["id"])
+	_active_random_shape_label = str(shape["label"])
+	_active_random_shape_mask = shape["mask"]
+	_active_random_shape_width = int(shape["width"])
+	_active_random_shape_height = int(shape["height"])
+	_active_random_difficulty = int(shape["difficulty"])
+	_active_random_difficulty_id = str(shape["difficulty_id"])
+	_active_random_difficulty_label = str(shape["difficulty_label"])
+	_previous_random_shape_id = _active_random_shape_id
+	_current_level = SaveManager.get_shape_level("random")
+	_start_random_shape_level(_current_level)
+
+
+func _start_random_shape_level(puzzle_index: int) -> void:
+	if _active_random_shape_id.is_empty() or _active_random_shape_mask.is_empty():
+		push_error("GameController: no Random Shapes silhouette is active.")
+		_show_shape_picker()
+		return
+	_active_mode = "random_shapes"
+	_active_shape_id = ""
+	_current_level = maxi(1, puzzle_index)
+	_start_random_shape_level_async(
+		_active_random_shape_id,
+		_active_random_shape_mask,
+		_current_level
+	)
+
+
 func _start_grid_level(grid_w: int, grid_h: int, puzzle_index: int = 1) -> void:
+	if not GameConfig.ENABLE_GRIDS_MODE:
+		return
 	var safe_w: int = GridPresets.clamp_grid_size(grid_w)
 	var safe_h: int = GridPresets.clamp_grid_size(grid_h)
 	_active_mode = "grid"
@@ -380,9 +508,56 @@ func _start_grid_level_async(grid_w: int, grid_h: int, seed_index: int) -> void:
 	set_process(true)
 
 
+func _start_random_shape_level_async(
+	shape_id: String,
+	shape_mask: PackedByteArray,
+	seed_index: int
+) -> void:
+	var grid_w: int = _active_random_shape_width if _active_random_shape_width >= 20 else 32
+	var grid_h: int = _active_random_shape_height if _active_random_shape_height >= 20 else 32
+	var diff: int = _active_random_difficulty
+	_transition_token += 1
+	_generation_request_id += 1
+	var req_id: int = _generation_request_id
+	if _active_gen_task_id != -1:
+		WorkerThreadPool.wait_for_task_completion(_active_gen_task_id)
+		_active_gen_task_id = -1
+		_active_gen_holder = null
+
+	_set_state(GameState.LOADING_LEVEL)
+	AudioManager.reset_streak()
+	_home_view.hide_view()
+	_hide_popup()
+	_hide_quit_popup()
+	_hide_settings_popup()
+	_hide_levels_popup()
+	_board_view.clear_board()
+	_set_gameplay_chrome_visible(false)
+	_loading_label.text = GameConfig.TEXT_GENERATING_FMT % [grid_w, grid_h]
+	_loading_overlay.visible = true
+
+	var holder: _AsyncGenResult = _AsyncGenResult.new()
+	holder.request_id = req_id
+	_active_gen_holder = holder
+	_active_gen_task_id = WorkerThreadPool.add_task(func() -> void:
+		var gen: LevelGenerator = LevelGenerator.new()
+		holder.level = gen.generate_random_shape_level(
+			shape_id,
+			grid_w,
+			grid_h,
+			shape_mask,
+			seed_index,
+			diff
+		)
+	)
+	set_process(true)
+
+
 func _reload_active_level() -> void:
 	if _active_mode == "shape":
 		_start_shape_level(_active_shape_id, _current_level)
+	elif _active_mode == "random_shapes":
+		_start_random_shape_level(_current_level)
 	elif _active_mode == "grid":
 		_start_grid_level(_active_grid_size.x, _active_grid_size.y, _current_level)
 	else:
@@ -394,6 +569,8 @@ func _load_generated_level(level: LevelData) -> void:
 	_set_state(GameState.LOADING_LEVEL)
 	AudioManager.reset_streak()
 	_home_view.hide_view()
+	if _infinite_map_view != null:
+		_infinite_map_view.hide_map()
 	_loading_overlay.visible = false
 	_hide_popup()
 	_hide_quit_popup()
@@ -442,26 +619,21 @@ func _on_home_button_pressed() -> void:
 	if _state == GameState.LOADING_LEVEL or _state == GameState.OVERLAY_OPEN:
 		return
 	AudioManager.play_ui_click()
-	if _active_mode == "shape":
-		_show_shape_picker()
-	elif _active_mode == "grid":
-		_show_grids_picker()
-	else:
-		_show_home()
+	_return_to_mode_origin()
 
 
 func _on_home_infinite_selected() -> void:
 	if _state != GameState.HOME:
 		return
 	AudioManager.play_ui_click()
-	_start_infinite_level(SaveManager.current_level)
+	_show_infinite_map()
 
 
 func _on_home_levels_requested() -> void:
 	if _state != GameState.HOME:
 		return
 	AudioManager.play_ui_click()
-	_open_levels_popup()
+	_show_infinite_map()
 
 
 func _on_home_shapes_menu_requested() -> void:
@@ -478,15 +650,22 @@ func _on_home_shape_selected(shape_id: String) -> void:
 	_start_shape_level(shape_id)
 
 
+func _on_home_random_shapes_selected() -> void:
+	if _state != GameState.HOME and _state != GameState.SHAPE_SELECT:
+		return
+	AudioManager.play_ui_click()
+	_start_random_shapes()
+
+
 func _on_home_grids_menu_requested() -> void:
-	if _state != GameState.HOME:
+	if not GameConfig.ENABLE_GRIDS_MODE or _state != GameState.HOME:
 		return
 	AudioManager.play_ui_click()
 	_show_grids_picker()
 
 
 func _on_home_grid_selected(grid_w: int, grid_h: int) -> void:
-	if _state != GameState.GRID_SELECT:
+	if not GameConfig.ENABLE_GRIDS_MODE or _state != GameState.GRID_SELECT:
 		return
 	AudioManager.play_ui_click()
 	_start_grid_level(grid_w, grid_h, 1)
@@ -541,6 +720,9 @@ func _handle_level_cleared() -> void:
 	var token: int = _transition_token
 	if _active_mode == "shape":
 		SaveManager.record_shape_clear(_active_shape_id, _hearts)
+	elif _active_mode == "random_shapes":
+		SaveManager.record_shape_clear("random", _hearts)
+		SaveManager.record_shape_difficulty_clear(_active_random_difficulty_id)
 	elif _active_mode == "grid":
 		var grid_key: String = GridPresets.get_preset_key(_active_grid_size.x, _active_grid_size.y)
 		SaveManager.record_grid_clear(grid_key)
@@ -554,6 +736,15 @@ func _handle_level_cleared() -> void:
 		var shape_name: String = _get_active_shape_display_name()
 		_show_popup(
 			GameConfig.TEXT_SHAPE_CLEARED_TITLE_FMT % [shape_name, _current_level],
+			GameConfig.TEXT_BTN_NEXT_PUZZLE,
+			PopupAction.NEXT_LEVEL
+		)
+	elif _active_mode == "random_shapes":
+		_show_popup(
+			GameConfig.TEXT_RANDOM_SHAPE_CLEARED_FMT % [
+				_active_random_shape_label,
+				_current_level,
+			],
 			GameConfig.TEXT_BTN_NEXT_PUZZLE,
 			PopupAction.NEXT_LEVEL
 		)
@@ -586,6 +777,8 @@ func _handle_game_over() -> void:
 
 
 func _get_active_shape_display_name() -> String:
+	if _active_mode == "random_shapes":
+		return _active_random_shape_label
 	var shape: ShapeDefinition = BoardShapes.get_shape_by_id(_active_shape_id)
 	if shape != null:
 		return shape.display_name
@@ -597,6 +790,11 @@ func _update_hud(animate_heart_loss: bool = false) -> void:
 		_level_label.text = GameConfig.TEXT_SHAPE_HUD_FMT % [
 			_get_active_shape_display_name(),
 			_current_level,
+		]
+	elif _active_mode == "random_shapes":
+		_level_label.text = "Shapes · %s · %s" % [
+			_active_random_shape_label,
+			_active_random_difficulty_label,
 		]
 	elif _active_mode == "grid":
 		_level_label.text = GameConfig.TEXT_GRID_HUD_FMT % [
@@ -766,33 +964,74 @@ func _on_levels_close_pressed() -> void:
 	_dismiss_levels_popup()
 
 
-func _handle_back_request() -> void:
-	if _quit_popup != null and _quit_popup.visible:
-		_dismiss_quit_popup()
+func handle_back_request() -> void:
+	var now_msec: int = Time.get_ticks_msec()
+	if now_msec - _last_back_msec < BACK_DEBOUNCE_MSEC:
+		return
+	_last_back_msec = now_msec
+
+	var quit_visible: bool = _quit_popup != null and _quit_popup.visible
+	var settings_visible: bool = _settings_popup != null and _settings_popup.visible
+	var levels_visible: bool = _levels_popup != null and _levels_popup.visible
+	var result_visible: bool = _result_popup != null and _result_popup.visible
+	var loading_visible: bool = _loading_overlay != null and _loading_overlay.visible
+	var in_gameplay: bool = (
+		_state == GameState.READY
+		or _state == GameState.LEVEL_CLEARED
+		or _state == GameState.GAME_OVER
+		or _state == GameState.LOADING_LEVEL
+	)
+	var in_submenu: bool = (
+		_state == GameState.INFINITE_MAP
+		or _state == GameState.SHAPE_SELECT
+		or _state == GameState.GRID_SELECT
+	)
+	var in_home: bool = _state == GameState.HOME
+
+	var action: BackNavigation.BackAction = BackNavigation.resolve_back_action(
+		quit_visible,
+		settings_visible,
+		levels_visible,
+		result_visible,
+		loading_visible,
+		in_gameplay,
+		in_submenu,
+		in_home
+	)
+	if action == BackNavigation.BackAction.NONE:
 		return
 
-	if _settings_popup != null and _settings_popup.visible:
-		_dismiss_settings_popup()
-		return
-
-	if _levels_popup != null and _levels_popup.visible:
-		_dismiss_levels_popup()
-		return
-
-	match _state:
-		GameState.READY, GameState.LEVEL_CLEARED, GameState.GAME_OVER, GameState.LOADING_LEVEL:
-			if _active_mode == "shape":
-				_show_shape_picker()
-			elif _active_mode == "grid":
-				_show_grids_picker()
-			else:
-				_show_home()
-		GameState.SHAPE_SELECT, GameState.GRID_SELECT:
+	AudioManager.play_ui_click()
+	match action:
+		BackNavigation.BackAction.CLOSE_QUIT_POPUP:
+			_dismiss_quit_popup()
+		BackNavigation.BackAction.CLOSE_SETTINGS_MODAL:
+			_dismiss_settings_popup()
+		BackNavigation.BackAction.CLOSE_LEVELS_MODAL:
+			_dismiss_levels_popup()
+		BackNavigation.BackAction.DISMISS_RESULT_POPUP_TO_ORIGIN:
+			_hide_popup()
+			_return_to_mode_origin()
+		BackNavigation.BackAction.CANCEL_GENERATION_TO_ORIGIN:
+			_cancel_pending_generation()
+			_return_to_mode_origin()
+		BackNavigation.BackAction.RETURN_GAMEPLAY_TO_ORIGIN:
+			_return_to_mode_origin()
+		BackNavigation.BackAction.RETURN_SUBMENU_TO_HOME:
 			_show_home()
-		GameState.HOME:
+		BackNavigation.BackAction.OPEN_QUIT_POPUP:
 			_open_quit_popup()
-		_:
-			pass
+
+
+func _return_to_mode_origin() -> void:
+	if _active_mode == "infinite":
+		_show_infinite_map()
+	elif _active_mode == "shape" or _active_mode == "random_shapes":
+		_show_home()
+	elif _active_mode == "grid":
+		_show_grids_picker()
+	else:
+		_show_home()
 
 
 func _on_quit_cancel_pressed() -> void:
@@ -802,6 +1041,7 @@ func _on_quit_cancel_pressed() -> void:
 
 func _on_quit_confirm_pressed() -> void:
 	AudioManager.play_ui_click()
+	SaveManager.flush_if_dirty()
 	if is_inside_tree():
 		get_tree().quit()
 
@@ -816,6 +1056,8 @@ func _on_action_button_pressed() -> void:
 		PopupAction.NEXT_LEVEL:
 			if _active_mode == "shape":
 				_start_shape_level(_active_shape_id, SaveManager.get_shape_level(_active_shape_id))
+			elif _active_mode == "random_shapes":
+				_start_random_shapes()
 			elif _active_mode == "grid":
 				_start_grid_level(_active_grid_size.x, _active_grid_size.y, _current_level + 1)
 			else:
@@ -891,6 +1133,8 @@ func _apply_safe_area() -> void:
 
 	if _home_view != null:
 		_home_view.apply_safe_insets(insets)
+	if _infinite_map_view != null:
+		_infinite_map_view.apply_safe_insets(insets)
 
 	_board_view.set_safe_insets(board_top_inset, board_bottom_inset, board_horizontal_inset)
 	_board_view.update_layout(viewport_size)

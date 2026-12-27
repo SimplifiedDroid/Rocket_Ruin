@@ -54,6 +54,43 @@ static func hash_string_deterministic(text: String) -> int:
 	return hash_val
 
 
+static func compute_border_mask(
+	active_mask: PackedByteArray,
+	width: int,
+	height: int
+) -> PackedByteArray:
+	if width <= 0 or height <= 0 or active_mask.size() != width * height:
+		push_error("LevelGenerator.compute_border_mask: mask dimensions do not match.")
+		return PackedByteArray()
+
+	var border_mask: PackedByteArray = PackedByteArray()
+	border_mask.resize(width * height)
+	border_mask.fill(0)
+	for y: int in range(height):
+		for x: int in range(width):
+			var cell_idx: int = y * width + x
+			if active_mask[cell_idx] != 1:
+				continue
+			for dy: int in range(-1, 2):
+				for dx: int in range(-1, 2):
+					if dx == 0 and dy == 0:
+						continue
+					var neighbor_x: int = x + dx
+					var neighbor_y: int = y + dy
+					if (
+						neighbor_x < 0
+						or neighbor_y < 0
+						or neighbor_x >= width
+						or neighbor_y >= height
+						or active_mask[neighbor_y * width + neighbor_x] != 1
+					):
+						border_mask[cell_idx] = 1
+						break
+				if border_mask[cell_idx] != 0:
+					break
+	return border_mask
+
+
 static func classify_length_tier(length: int, is_large_grid: bool = false) -> int:
 	if length >= VERY_SHORT_MIN_LENGTH and length <= VERY_SHORT_MAX_LENGTH:
 		return LengthTier.VERY_SHORT
@@ -179,6 +216,44 @@ func _roll_target_length(
 	return rng.randi_range(min_length, upper_length)
 
 
+func _roll_border_target_length(
+	width: int,
+	height: int,
+	remaining_large_budget: int,
+	rng: RandomNumberGenerator
+) -> int:
+	var border_max_len: int = 14 if maxi(width, height) <= 10 else 28
+	var tier_roll: float = rng.randf()
+	var tier: int
+	if tier_roll < 0.18:
+		tier = LengthTier.VERY_SHORT
+	elif tier_roll < 0.43:
+		tier = LengthTier.SHORT
+	elif tier_roll < 0.72:
+		tier = LengthTier.MEDIUM
+	elif tier_roll < 0.92:
+		tier = LengthTier.LONG
+	else:
+		tier = LengthTier.VERY_LONG
+
+	if tier == LengthTier.VERY_LONG and border_max_len < VERY_LONG_MIN_LENGTH:
+		tier = LengthTier.MEDIUM
+	var min_length: int = _get_tier_min_length(tier)
+	var tier_max: int = _get_tier_max_length(tier, width >= 32 or height >= 32)
+	var upper_length: int = mini(tier_max, border_max_len)
+	if tier == LengthTier.LONG or tier == LengthTier.VERY_LONG:
+		upper_length = mini(upper_length, remaining_large_budget)
+	if upper_length < min_length:
+		tier = LengthTier.MEDIUM
+		min_length = MEDIUM_MIN_LENGTH
+		upper_length = mini(MEDIUM_MAX_LENGTH, border_max_len)
+	if upper_length < min_length:
+		tier = LengthTier.SHORT
+		min_length = SHORT_MIN_LENGTH
+		upper_length = mini(SHORT_MAX_LENGTH, border_max_len)
+	return rng.randi_range(min_length, maxi(min_length, upper_length))
+
+
 func generate_infinite_level(level_number: int) -> LevelData:
 	var spec: Dictionary = InfiniteProgression.get_level_spec(level_number)
 	var safe_level: int = int(spec["level_number"])
@@ -236,6 +311,54 @@ func generate_shape_level(shape: ShapeDefinition, puzzle_index: int) -> LevelDat
 		target_coverage,
 		SHAPE_MIN_COVERAGE,
 		shape.shape_mask
+	)
+
+
+func generate_random_shape_level(
+	shape_id: String,
+	width: int,
+	height: int,
+	shape_mask: PackedByteArray,
+	puzzle_index: int,
+	shape_difficulty: int = GameConfig.ShapeDifficulty.HARD
+) -> LevelData:
+	var safe_index: int = maxi(1, puzzle_index)
+	if (
+		shape_id.is_empty()
+		or width < 20
+		or height < 20
+		or width > 62
+		or height > 62
+		or shape_mask.size() != width * height
+	):
+		push_error("LevelGenerator.generate_random_shape_level: invalid silhouette.")
+		return generate_infinite_level(safe_index)
+
+	var spec: Dictionary = GameConfig.get_shape_difficulty_spec(shape_difficulty)
+	var allow_vl: bool = bool(spec.get("allow_very_long", true))
+	var min_len: int = 2 if not allow_vl else 3
+	var max_len: int = VERY_LONG_MAX_LENGTH if allow_vl else LONG_MAX_LENGTH
+	var target_coverage: float = 0.96
+	var min_coverage: float = 0.90
+	var shape_hash: int = hash_string_deterministic(shape_id)
+	var base_seed: int = (
+		shape_hash * 1000003
+		+ safe_index * 2654435761
+		+ (shape_difficulty + 1) * 73856093
+	) & 0x7FFFFFFF
+	return _generate_with_retries(
+		safe_index,
+		width,
+		height,
+		shape_mask,
+		"random_shapes",
+		shape_id,
+		base_seed,
+		min_len,
+		max_len,
+		target_coverage,
+		min_coverage,
+		shape_mask
 	)
 
 
@@ -300,7 +423,26 @@ func _generate_with_retries(
 	min_coverage: float,
 	output_mask: PackedByteArray
 ) -> LevelData:
-	var playable_total: int = _count_playable(playable_mask)
+	var active_mask: PackedByteArray = playable_mask
+	if active_mask.is_empty():
+		active_mask.resize(width * height)
+		active_mask.fill(1)
+	elif active_mask.size() != width * height:
+		push_error("LevelGenerator: active mask size does not match the board dimensions.")
+		return LevelData.new(
+			level_number,
+			width,
+			height,
+			GameConfig.DEFAULT_HEARTS,
+			[],
+			output_mask,
+			mode,
+			shape_id
+		)
+	var playable_total: int = _count_playable(active_mask)
+	var border_mask: PackedByteArray = PackedByteArray()
+	if not output_mask.is_empty():
+		border_mask = compute_border_mask(active_mask, width, height)
 	var best_level: LevelData = null
 	var best_filled: int = -1
 	var max_retries: int = LARGE_GRID_MAX_RETRY_SALTS if playable_total >= 1024 else MAX_RETRY_SALTS
@@ -312,11 +454,12 @@ func _generate_with_retries(
 		var result: Dictionary = _attempt_generate(
 			width,
 			height,
-			playable_mask,
+			active_mask,
 			playable_total,
 			min_len,
 			max_len,
 			target_coverage,
+			border_mask,
 			rng
 		)
 		var candidate_arrows: Array[ArrowData] = result["arrows"]
@@ -333,6 +476,11 @@ func _generate_with_retries(
 			shape_id
 		)
 
+		var ratio: float = float(filled_cells) / float(maxi(1, playable_total))
+		if mode == "random_shapes" and ratio < 0.93:
+			continue
+		if playable_total != width * height and not _all_active_components_have_arrows(candidate_level):
+			continue
 		if not _has_valid_length_distribution(candidate_arrows, playable_total, width, height):
 			continue
 		if not _verify_solvable(candidate_level):
@@ -342,7 +490,6 @@ func _generate_with_retries(
 			best_filled = filled_cells
 			best_level = candidate_level
 
-		var ratio: float = float(filled_cells) / float(maxi(1, playable_total))
 		if ratio >= min_coverage and candidate_arrows.size() >= 2:
 			return candidate_level
 
@@ -364,6 +511,77 @@ func _generate_with_retries(
 		mode,
 		shape_id
 	)
+
+
+func _label_active_components(
+	mask: PackedByteArray,
+	width: int,
+	height: int
+) -> Dictionary:
+	var area: int = width * height
+	var component_ids: PackedInt32Array = PackedInt32Array()
+	component_ids.resize(area)
+	component_ids.fill(-1)
+	var component_sizes: Array[int] = []
+	var queue: PackedInt32Array = PackedInt32Array()
+	queue.resize(area)
+
+	for start_idx: int in range(area):
+		if mask[start_idx] == 0 or component_ids[start_idx] != -1:
+			continue
+		var component_id: int = component_sizes.size()
+		var read_idx: int = 0
+		var write_idx: int = 1
+		var component_size: int = 0
+		queue[0] = start_idx
+		component_ids[start_idx] = component_id
+		while read_idx < write_idx:
+			var cell_idx: int = queue[read_idx]
+			read_idx += 1
+			component_size += 1
+			var cell_x: int = cell_idx % width
+			var cell_y: int = cell_idx / width
+			for dir_idx: int in range(4):
+				var next_x: int = cell_x + DIR_DX[dir_idx]
+				var next_y: int = cell_y + DIR_DY[dir_idx]
+				if next_x < 0 or next_y < 0 or next_x >= width or next_y >= height:
+					continue
+				var next_idx: int = next_y * width + next_x
+				if mask[next_idx] == 0 or component_ids[next_idx] != -1:
+					continue
+				component_ids[next_idx] = component_id
+				queue[write_idx] = next_idx
+				write_idx += 1
+		component_sizes.append(component_size)
+	return {
+		"ids": component_ids,
+		"sizes": component_sizes,
+	}
+
+
+func _all_active_components_have_arrows(level: LevelData) -> bool:
+	var mask: PackedByteArray = level.shape_mask
+	if mask.is_empty():
+		mask.resize(level.width * level.height)
+		mask.fill(1)
+	var connectivity: Dictionary = _label_active_components(mask, level.width, level.height)
+	var component_ids: PackedInt32Array = connectivity["ids"]
+	var component_sizes: Array[int] = connectivity["sizes"]
+	var covered: PackedByteArray = PackedByteArray()
+	covered.resize(component_sizes.size())
+	covered.fill(0)
+	for arrow: ArrowData in level.arrows:
+		if arrow.cells.is_empty():
+			continue
+		var head: Vector2i = arrow.cells[0]
+		if level.is_in_bounds(head):
+			var component_id: int = component_ids[head.y * level.width + head.x]
+			if component_id >= 0:
+				covered[component_id] = 1
+	for value: int in covered:
+		if value == 0:
+			return false
+	return true
 
 
 func _has_valid_length_distribution(
@@ -392,6 +610,284 @@ func _has_valid_length_distribution(
 	)
 
 
+func _has_unoccupied_in_axis_range(
+	low_words: PackedInt64Array,
+	high_words: PackedInt64Array,
+	axis_index: int,
+	start: int,
+	end_exclusive: int
+) -> bool:
+	var low_start: int = maxi(0, start)
+	var low_end: int = mini(32, end_exclusive)
+	if low_start < low_end:
+		var low_mask: int = ((1 << low_end) - 1) ^ ((1 << low_start) - 1)
+		if (low_words[axis_index] & low_mask) != 0:
+			return true
+
+	var high_start: int = maxi(32, start) - 32
+	var high_end: int = end_exclusive - 32
+	if high_start < high_end:
+		var high_mask: int = ((1 << high_end) - 1) ^ ((1 << high_start) - 1)
+		if (high_words[axis_index] & high_mask) != 0:
+			return true
+	return false
+
+
+func _is_peel_ray_clear(
+	head_x: int,
+	head_y: int,
+	dir_id: int,
+	width: int,
+	height: int,
+	unocc_row_lo: PackedInt64Array,
+	unocc_row_hi: PackedInt64Array,
+	unocc_col_lo: PackedInt64Array,
+	unocc_col_hi: PackedInt64Array
+) -> bool:
+	match dir_id:
+		DIR_RIGHT:
+			return not _has_unoccupied_in_axis_range(
+				unocc_row_lo,
+				unocc_row_hi,
+				head_y,
+				head_x + 1,
+				width
+			)
+		DIR_LEFT:
+			return not _has_unoccupied_in_axis_range(
+				unocc_row_lo,
+				unocc_row_hi,
+				head_y,
+				0,
+				head_x
+			)
+		DIR_DOWN:
+			return not _has_unoccupied_in_axis_range(
+				unocc_col_lo,
+				unocc_col_hi,
+				head_x,
+				head_y + 1,
+				height
+			)
+		DIR_UP:
+			return not _has_unoccupied_in_axis_range(
+				unocc_col_lo,
+				unocc_col_hi,
+				head_x,
+				0,
+				head_y
+			)
+	return false
+
+
+func _is_unoccupied_boundary_cell(
+	cell_idx: int,
+	width: int,
+	height: int,
+	playable_mask: PackedByteArray,
+	occupancy: PackedInt32Array
+) -> bool:
+	var x: int = cell_idx % width
+	var y: int = cell_idx / width
+	for dir_id: int in range(4):
+		var nx: int = x + DIR_DX[dir_id]
+		var ny: int = y + DIR_DY[dir_id]
+		if nx < 0 or ny < 0 or nx >= width or ny >= height:
+			return true
+		var next_idx: int = ny * width + nx
+		if playable_mask[next_idx] == 0 or occupancy[next_idx] != EMPTY_CELL:
+			return true
+	return false
+
+
+func _clear_unoccupied_cell(
+	x: int,
+	y: int,
+	unocc_row_lo: PackedInt64Array,
+	unocc_row_hi: PackedInt64Array,
+	unocc_col_lo: PackedInt64Array,
+	unocc_col_hi: PackedInt64Array
+) -> void:
+	if x < 32:
+		unocc_row_lo[y] &= ~(1 << x)
+	else:
+		unocc_row_hi[y] &= ~(1 << (x - 32))
+	if y < 32:
+		unocc_col_lo[x] &= ~(1 << y)
+	else:
+		unocc_col_hi[x] &= ~(1 << (y - 32))
+
+
+func _collect_peel_candidates(
+	width: int,
+	height: int,
+	boundary_cells: PackedInt32Array,
+	border_mask: PackedByteArray,
+	border_only: bool,
+	playable_mask: PackedByteArray,
+	occupancy: PackedInt32Array,
+	sharp_tip_mask: PackedByteArray,
+	sharp_neck_counts: PackedInt32Array,
+	component_ids: PackedInt32Array,
+	component_filter: int,
+	sample_cap: int,
+	unocc_row_lo: PackedInt64Array,
+	unocc_row_hi: PackedInt64Array,
+	unocc_col_lo: PackedInt64Array,
+	unocc_col_hi: PackedInt64Array,
+	candidate_heads: PackedInt32Array,
+	candidate_dirs: PackedInt32Array,
+	candidate_is_sharp: PackedByteArray
+) -> int:
+	var candidate_count: int = 0
+	for head_idx: int in boundary_cells:
+		if occupancy[head_idx] != EMPTY_CELL:
+			continue
+		if border_only and border_mask[head_idx] == 0:
+			continue
+		if component_filter >= 0 and component_ids[head_idx] != component_filter:
+			continue
+		if sharp_tip_mask[head_idx] == 0:
+			continue
+
+		var head_x: int = head_idx % width
+		var head_y: int = head_idx / width
+		var neck_idx: int = -1
+		for neighbor_dir: int in range(4):
+			var neck_x: int = head_x + DIR_DX[neighbor_dir]
+			var neck_y: int = head_y + DIR_DY[neighbor_dir]
+			if neck_x < 0 or neck_y < 0 or neck_x >= width or neck_y >= height:
+				continue
+			var next_idx: int = neck_y * width + neck_x
+			if playable_mask[next_idx] != 0 and occupancy[next_idx] == EMPTY_CELL:
+				if border_only and border_mask[next_idx] == 0:
+					continue
+				neck_idx = next_idx
+		if neck_idx < 0:
+			continue
+
+		var direction_x: int = head_x - neck_idx % width
+		var direction_y: int = head_y - neck_idx / width
+		var dir_id: int = -1
+		for candidate_dir: int in range(4):
+			if DIR_DX[candidate_dir] == direction_x and DIR_DY[candidate_dir] == direction_y:
+				dir_id = candidate_dir
+				break
+		if dir_id < 0 or not _is_peel_ray_clear(
+			head_x,
+			head_y,
+			dir_id,
+			width,
+			height,
+			unocc_row_lo,
+			unocc_row_hi,
+			unocc_col_lo,
+			unocc_col_hi
+		):
+			continue
+		candidate_heads[candidate_count] = head_idx
+		candidate_dirs[candidate_count] = dir_id
+		candidate_is_sharp[candidate_count] = 1
+		candidate_count += 1
+
+	if candidate_count > 0:
+		return candidate_count
+
+	for head_idx: int in boundary_cells:
+		if occupancy[head_idx] != EMPTY_CELL:
+			continue
+		if border_only and border_mask[head_idx] == 0:
+			continue
+		if component_filter >= 0 and component_ids[head_idx] != component_filter:
+			continue
+		if sharp_tip_mask[head_idx] != 0 or sharp_neck_counts[head_idx] > 0:
+			continue
+
+		var head_x: int = head_idx % width
+		var head_y: int = head_idx / width
+		for dir_id: int in range(4):
+			var neck_x: int = head_x - DIR_DX[dir_id]
+			var neck_y: int = head_y - DIR_DY[dir_id]
+			if neck_x < 0 or neck_y < 0 or neck_x >= width or neck_y >= height:
+				continue
+			var neck_idx: int = neck_y * width + neck_x
+			if playable_mask[neck_idx] == 0 or occupancy[neck_idx] != EMPTY_CELL:
+				continue
+			if border_only and border_mask[neck_idx] == 0:
+				continue
+			if sharp_tip_mask[neck_idx] != 0 or sharp_neck_counts[neck_idx] > 0:
+				continue
+			if not _is_peel_ray_clear(
+				head_x,
+				head_y,
+				dir_id,
+				width,
+				height,
+				unocc_row_lo,
+				unocc_row_hi,
+				unocc_col_lo,
+				unocc_col_hi
+			):
+				continue
+			candidate_heads[candidate_count] = head_idx
+			candidate_dirs[candidate_count] = dir_id
+			candidate_is_sharp[candidate_count] = 0
+			candidate_count += 1
+			if candidate_count >= sample_cap:
+				return candidate_count
+	return candidate_count
+
+
+func _shuffle_peel_boundary(
+	boundary_cells: PackedInt32Array,
+	boundary_slots: PackedInt32Array,
+	rng: RandomNumberGenerator
+) -> void:
+	for i: int in range(boundary_cells.size() - 1, 0, -1):
+		var swap_idx: int = rng.randi_range(0, i)
+		if swap_idx == i:
+			continue
+		var cell_i: int = boundary_cells[i]
+		var cell_swap: int = boundary_cells[swap_idx]
+		boundary_cells[i] = cell_swap
+		boundary_cells[swap_idx] = cell_i
+		boundary_slots[cell_i] = swap_idx
+		boundary_slots[cell_swap] = i
+
+
+func _has_adjacent_same_heading_stub(
+	head_idx: int,
+	dir_id: int,
+	width: int,
+	height: int,
+	occupancy: PackedInt32Array,
+	arrows: Array[ArrowData]
+) -> bool:
+	var head_x: int = head_idx % width
+	var head_y: int = head_idx / width
+	var side_a: int
+	var side_b: int
+	if dir_id == DIR_RIGHT or dir_id == DIR_LEFT:
+		side_a = DIR_UP
+		side_b = DIR_DOWN
+	else:
+		side_a = DIR_LEFT
+		side_b = DIR_RIGHT
+	for side_slot: int in range(2):
+		var side_dir: int = side_a if side_slot == 0 else side_b
+		var side_x: int = head_x + DIR_DX[side_dir]
+		var side_y: int = head_y + DIR_DY[side_dir]
+		if side_x < 0 or side_y < 0 or side_x >= width or side_y >= height:
+			continue
+		var neighbor_id: int = occupancy[side_y * width + side_x]
+		if neighbor_id <= 0 or neighbor_id > arrows.size():
+			continue
+		var neighbor_arrow: ArrowData = arrows[neighbor_id - 1]
+		if neighbor_arrow.cells.size() <= VERY_SHORT_MAX_LENGTH and neighbor_arrow.direction == DIR_VECS[dir_id]:
+			return true
+	return false
+
+
 func _attempt_generate(
 	width: int,
 	height: int,
@@ -400,9 +896,11 @@ func _attempt_generate(
 	min_len: int,
 	max_len: int,
 	target_coverage: float,
+	border_mask: PackedByteArray,
 	rng: RandomNumberGenerator
 ) -> Dictionary:
 	var area: int = width * height
+	var has_border_phase: bool = border_mask.size() == area and area > 0
 	var occupancy: PackedInt32Array = PackedInt32Array()
 	occupancy.resize(area)
 	occupancy.fill(EMPTY_CELL)
@@ -411,17 +909,70 @@ func _attempt_generate(
 	ray_hits.resize(area)
 	ray_hits.fill(0)
 
-	var row_chunks: PackedInt64Array = PackedInt64Array()
-	row_chunks.resize(height * 2)
-	row_chunks.fill(0)
-	var col_chunks: PackedInt64Array = PackedInt64Array()
-	col_chunks.resize(width * 2)
-	col_chunks.fill(0)
-
-	var full_row_lo: int = (1 << mini(32, width)) - 1
-	var full_row_hi: int = ((1 << (width - 32)) - 1) if width > 32 else 0
-	var full_col_lo: int = (1 << mini(32, height)) - 1
-	var full_col_hi: int = ((1 << (height - 32)) - 1) if height > 32 else 0
+	var unocc_row_lo: PackedInt64Array = PackedInt64Array()
+	unocc_row_lo.resize(height)
+	unocc_row_lo.fill(0)
+	var unocc_row_hi: PackedInt64Array = PackedInt64Array()
+	unocc_row_hi.resize(height)
+	unocc_row_hi.fill(0)
+	var unocc_col_lo: PackedInt64Array = PackedInt64Array()
+	unocc_col_lo.resize(width)
+	unocc_col_lo.fill(0)
+	var unocc_col_hi: PackedInt64Array = PackedInt64Array()
+	unocc_col_hi.resize(width)
+	unocc_col_hi.fill(0)
+	for y: int in range(height):
+		for x: int in range(width):
+			var active_idx: int = y * width + x
+			if playable_mask[active_idx] == 0:
+				continue
+			if x < 32:
+				unocc_row_lo[y] |= 1 << x
+			else:
+				unocc_row_hi[y] |= 1 << (x - 32)
+			if y < 32:
+				unocc_col_lo[x] |= 1 << y
+			else:
+				unocc_col_hi[x] |= 1 << (y - 32)
+	var component_ids: PackedInt32Array = PackedInt32Array()
+	var component_sizes: Array[int] = []
+	if playable_total == area:
+		component_ids.resize(area)
+		component_ids.fill(0)
+		component_sizes.append(area)
+	else:
+		var connectivity: Dictionary = _label_active_components(playable_mask, width, height)
+		component_ids = connectivity["ids"]
+		component_sizes = connectivity["sizes"]
+	var covered_components: PackedByteArray = PackedByteArray()
+	covered_components.resize(component_sizes.size())
+	covered_components.fill(0)
+	var sharp_tip_mask: PackedByteArray = PackedByteArray()
+	sharp_tip_mask.resize(area)
+	sharp_tip_mask.fill(0)
+	var sharp_neck_counts: PackedInt32Array = PackedInt32Array()
+	sharp_neck_counts.resize(area)
+	sharp_neck_counts.fill(0)
+	for tip_idx: int in range(area):
+		if playable_mask[tip_idx] == 0:
+			continue
+		var tip_x: int = tip_idx % width
+		var tip_y: int = tip_idx / width
+		var active_neighbors: int = 0
+		var only_neck_idx: int = -1
+		for neighbor_dir: int in range(4):
+			var neighbor_x: int = tip_x + DIR_DX[neighbor_dir]
+			var neighbor_y: int = tip_y + DIR_DY[neighbor_dir]
+			if neighbor_x < 0 or neighbor_y < 0 or neighbor_x >= width or neighbor_y >= height:
+				continue
+			var neighbor_idx: int = neighbor_y * width + neighbor_x
+			if playable_mask[neighbor_idx] == 0:
+				continue
+			active_neighbors += 1
+			only_neck_idx = neighbor_idx
+		if active_neighbors == 1 and only_neck_idx >= 0:
+			sharp_tip_mask[tip_idx] = 1
+			sharp_neck_counts[only_neck_idx] += 1
 
 	var cx: float = float(width - 1) * 0.5
 	var cy: float = float(height - 1) * 0.5
@@ -475,19 +1026,56 @@ func _attempt_generate(
 			ordered_cells[i] = ordered_cells[j]
 			ordered_cells[j] = tmp
 
+	var remaining_cells: PackedInt32Array = ordered_cells.duplicate()
+	var remaining_slots: PackedInt32Array = PackedInt32Array()
+	remaining_slots.resize(area)
+	remaining_slots.fill(-1)
+	for slot: int in range(remaining_cells.size()):
+		remaining_slots[remaining_cells[slot]] = slot
+
+	var boundary_cells: PackedInt32Array = PackedInt32Array()
+	var boundary_slots: PackedInt32Array = PackedInt32Array()
+	boundary_slots.resize(area)
+	boundary_slots.fill(-1)
+	for cell_idx: int in ordered_cells:
+		if not _is_unoccupied_boundary_cell(
+			cell_idx,
+			width,
+			height,
+			playable_mask,
+			occupancy
+		):
+			continue
+		boundary_slots[cell_idx] = boundary_cells.size()
+		boundary_cells.append(cell_idx)
+
+	var border_cells: PackedInt32Array = PackedInt32Array()
+	var border_slots: PackedInt32Array = PackedInt32Array()
+	border_slots.resize(area)
+	border_slots.fill(-1)
+	if has_border_phase:
+		for cell_idx: int in ordered_cells:
+			if border_mask[cell_idx] == 0:
+				continue
+			border_slots[cell_idx] = border_cells.size()
+			border_cells.append(cell_idx)
+
 	var is_large_grid: bool = playable_total > 256
 	var sample_cap: int = 3 if playable_total >= 1024 else (5 if is_large_grid else 8)
 
 	# Pre-allocated scratch buffers (zero inner-loop allocations)
 	var cand_heads: PackedInt32Array = PackedInt32Array()
-	cand_heads.resize(sample_cap + 4)
+	cand_heads.resize(playable_total)
 	var cand_dirs: PackedInt32Array = PackedInt32Array()
-	cand_dirs.resize(sample_cap + 4)
+	cand_dirs.resize(playable_total)
+	var cand_is_sharp: PackedByteArray = PackedByteArray()
+	cand_is_sharp.resize(playable_total)
 
+	var scratch_cap: int = maxi(max_len, 32)
 	var body_scratch: PackedInt32Array = PackedInt32Array()
-	body_scratch.resize(max_len)
+	body_scratch.resize(scratch_cap)
 	var best_body: PackedInt32Array = PackedInt32Array()
-	best_body.resize(max_len)
+	best_body.resize(scratch_cap)
 	var body_stamp: PackedInt32Array = PackedInt32Array()
 	body_stamp.resize(area)
 	body_stamp.fill(0)
@@ -497,73 +1085,79 @@ func _attempt_generate(
 	var filled_cells: int = 0
 	var next_id: int = 1
 	var target_cells: int = mini(playable_total, int(ceil(float(playable_total) * target_coverage)))
-	var cell_cursor: int = 0
-	var max_passes: int = 3
+	var max_passes: int = 4 if has_border_phase else 3
 	var tier_schedule: Array[int] = _build_tier_schedule(playable_total, width, height, rng)
 	var tier_slot: int = 0
 	var large_cell_budget: int = int(floor(float(playable_total) * LARGE_ARROW_CELL_BUDGET_RATIO))
 	var large_cells_used: int = 0
+	var border_phase_arrows: int = 0
 
 	for pass_idx: int in range(max_passes):
-		if pass_idx > 0:
-			cell_cursor = 0
-		while filled_cells < target_cells and cell_cursor < playable_total:
+		while (
+			(has_border_phase and pass_idx == 0)
+			or filled_cells < target_cells
+			or _first_uncovered_component(covered_components) != -1
+		):
+			var border_pass: bool = has_border_phase and pass_idx == 0
+			var tiered_pass: bool = (
+				(has_border_phase and pass_idx == 1)
+				or (not has_border_phase and pass_idx == 0)
+			)
+			var uncovered_component: int = _first_uncovered_component(covered_components)
 			var desired_tier: int
-			if pass_idx == 0:
+			if tiered_pass:
 				if tier_slot >= tier_schedule.size():
 					break
 				desired_tier = tier_schedule[tier_slot]
 			else:
 				desired_tier = LengthTier.SHORT if rng.randf() < 0.65 else LengthTier.VERY_SHORT
+			if not border_pass and uncovered_component != -1:
+				var uncovered_size: int = component_sizes[uncovered_component]
+				if uncovered_size < _get_tier_min_length(desired_tier):
+					desired_tier = LengthTier.SHORT
 
 			var remaining_large_budget: int = large_cell_budget - large_cells_used
-			if pass_idx == 0 and desired_tier >= LengthTier.LONG:
+			if tiered_pass and desired_tier >= LengthTier.LONG:
 				var tier_minimum: int = _get_tier_min_length(desired_tier)
 				if remaining_large_budget < tier_minimum:
 					tier_slot += 1
 					continue
 
+			if border_pass:
+				_shuffle_peel_boundary(border_cells, border_slots, rng)
+			else:
+				_shuffle_peel_boundary(boundary_cells, boundary_slots, rng)
 			var cand_count: int = 0
-			var first_valid_idx: int = playable_total
-
-			for idx: int in range(cell_cursor, playable_total):
-				var head_idx: int = ordered_cells[idx]
-				if occupancy[head_idx] != EMPTY_CELL:
-					continue
-				var hx: int = head_idx % width
-				var hy: int = head_idx / width
-				var found_for_cell: bool = false
-
-				for dir_id: int in range(4):
-					var nx: int = hx - DIR_DX[dir_id]
-					var ny: int = hy - DIR_DY[dir_id]
-					if nx < 0 or ny < 0 or nx >= width or ny >= height:
-						continue
-					var neck_idx: int = ny * width + nx
-					if playable_mask[neck_idx] == 0 or occupancy[neck_idx] != EMPTY_CELL:
-						continue
-					if BoardState.is_ray_clear_chunks(
-						hx, hy, DIR_DX[dir_id], DIR_DY[dir_id],
-						width, height,
-						row_chunks, col_chunks,
-						full_row_lo, full_row_hi, full_col_lo, full_col_hi
-					):
-						cand_heads[cand_count] = head_idx
-						cand_dirs[cand_count] = dir_id
-						cand_count += 1
-						found_for_cell = true
-						if cand_count >= sample_cap:
-							break
-
-				if found_for_cell and first_valid_idx == playable_total:
-					first_valid_idx = idx
-				if cand_count >= sample_cap:
+			for component_pass: int in range(2):
+				var component_filter: int = uncovered_component if component_pass == 0 else -1
+				if component_pass == 1 and uncovered_component == -1:
+					break
+				cand_count = _collect_peel_candidates(
+					width,
+					height,
+					border_cells if border_pass else boundary_cells,
+					border_mask,
+					border_pass,
+					playable_mask,
+					occupancy,
+					sharp_tip_mask,
+					sharp_neck_counts,
+					component_ids,
+					component_filter,
+					sample_cap,
+					unocc_row_lo,
+					unocc_row_hi,
+					unocc_col_lo,
+					unocc_col_hi,
+					cand_heads,
+					cand_dirs,
+					cand_is_sharp
+				)
+				if cand_count > 0:
 					break
 
 			if cand_count == 0:
 				break
-			if first_valid_idx > cell_cursor:
-				cell_cursor = first_valid_idx
 
 			var fill_progress: float = float(filled_cells) / float(maxi(1, playable_total))
 			var lock_weight: float = 4.5 if arrows.size() >= 2 else 1.0
@@ -572,26 +1166,40 @@ func _attempt_generate(
 			var best_score: float = -1000000.0
 			var best_len: int = 0
 			var best_dir_id: int = 0
+			var best_head_idx: int = -1
+			var best_neck_idx: int = -1
+			var best_is_sharp: bool = false
 
 			for c_i: int in range(cand_count):
 				var head_idx: int = cand_heads[c_i]
 				var dir_id: int = cand_dirs[c_i]
+				var is_sharp_candidate: bool = cand_is_sharp[c_i] != 0
 				var hx: int = head_idx % width
 				var hy: int = head_idx / width
 				var dx: int = DIR_DX[dir_id]
 				var dy: int = DIR_DY[dir_id]
 				var neck_idx: int = (hy - dy) * width + (hx - dx)
 
-				var target_len: int = _roll_target_length(
-					desired_tier,
-					width,
-					height,
-					playable_total,
-					remaining_large_budget,
-					max_len,
-					pass_idx > 0,
-					rng
-				)
+				var candidate_tier: int = desired_tier
+				var target_len: int
+				if border_pass:
+					target_len = mini(max_len, _roll_border_target_length(
+						width,
+						height,
+						remaining_large_budget,
+						rng
+					))
+				else:
+					target_len = _roll_target_length(
+						candidate_tier,
+						width,
+						height,
+						playable_total,
+						remaining_large_budget,
+						max_len,
+						not tiered_pass,
+						rng
+					)
 				if target_len == 0:
 					continue
 
@@ -628,7 +1236,11 @@ func _attempt_generate(
 						var next_idx: int = sy * width + sx
 						if playable_mask[next_idx] == 0 or occupancy[next_idx] != EMPTY_CELL:
 							continue
+						if border_pass and border_mask[next_idx] == 0:
+							continue
 						if body_stamp[next_idx] == cur_stamp:
+							continue
+						if sharp_tip_mask[next_idx] != 0 or sharp_neck_counts[next_idx] > 0:
 							continue
 						# O(1) Self-Ray Guard: never intersect own forward escape ray
 						if (dx > 0 and sy == hy and sx > hx) or (dx < 0 and sy == hy and sx < hx) or (dy > 0 and sx == hx and sy > hy) or (dy < 0 and sx == hx and sy < hy):
@@ -644,22 +1256,17 @@ func _attempt_generate(
 							var nb_idx: int = nby * width + nbx
 							if playable_mask[nb_idx] == 0 or occupancy[nb_idx] != EMPTY_CELL:
 								continue
+							if border_pass and border_mask[nb_idx] == 0:
+								continue
 							if body_stamp[nb_idx] == cur_stamp:
 								continue
 							if (dx > 0 and nby == hy and nbx > hx) or (dx < 0 and nby == hy and nbx < hx) or (dy > 0 and nbx == hx and nby > hy) or (dy < 0 and nbx == hx and nby < hy):
 								continue
 							free_deg += 1
 
-						var step_score: float = 0.0
-						if free_deg == 1:
-							step_score += 18.0
-						elif free_deg == 2:
-							step_score += 11.0
-						elif free_deg == 3:
-							step_score += 4.0
-						else:
-							# deg == 0: dead-end; avoid early termination unless almost at target length
-							step_score += 2.0 if body_len >= target_len - 2 else -5.0
+						var step_score: float = -float(free_deg) * 5.0
+						if free_deg == 0 and body_len < target_len - 2:
+							step_score -= 10.0
 
 						# Run-and-Hairpin rhythm (2..5 straight cells then 90-deg turn)
 						if step_dir == prev_step_dir:
@@ -674,6 +1281,8 @@ func _attempt_generate(
 								step_score += 6.0
 							else:
 								step_score -= 2.5
+						if border_pass and step_dir == prev_step_dir:
+							step_score += 1.0
 
 						# Dependency blocking bonus
 						var rh_step: int = ray_hits[next_idx]
@@ -708,7 +1317,7 @@ func _attempt_generate(
 					var by: int = cur_idx / width
 					dist_sum += (absf(float(bx) - cx) + absf(float(by) - cy)) / max_dist
 
-				if body_len < _get_tier_min_length(desired_tier):
+				if not border_pass and body_len < _get_tier_min_length(candidate_tier):
 					continue
 
 				var mean_dist: float = dist_sum / float(body_len)
@@ -720,22 +1329,33 @@ func _attempt_generate(
 					+ float(turn_count) * 0.65
 					+ rng.randf_range(0.0, 1.35)
 				)
+				if (
+					target_len <= VERY_SHORT_MAX_LENGTH
+					and _has_adjacent_same_heading_stub(
+						head_idx,
+						dir_id,
+						width,
+						height,
+						occupancy,
+						arrows
+					)
+				):
+					score -= 1.5
 				if score > best_score:
 					best_score = score
 					best_len = body_len
 					best_dir_id = dir_id
+					best_head_idx = head_idx
+					best_neck_idx = neck_idx
+					best_is_sharp = is_sharp_candidate
 					for bi: int in range(body_len):
 						best_body[bi] = body_scratch[bi]
 
 			if best_len == 0:
-				cell_cursor += 1
-				if cell_cursor >= playable_total:
-					if pass_idx == 0 and tier_slot < tier_schedule.size():
-						tier_slot += 1
-						cell_cursor = 0
-					else:
-						break
-				continue
+				if tiered_pass and tier_slot < tier_schedule.size():
+					tier_slot += 1
+					continue
+				break
 
 			var arrow_cells: Array[Vector2i] = []
 			arrow_cells.resize(best_len)
@@ -745,17 +1365,79 @@ func _attempt_generate(
 				var ay: int = c_idx / width
 				arrow_cells[bi] = Vector2i(ax, ay)
 				occupancy[c_idx] = next_id
-				row_chunks[ay * 2 + (ax >> 5)] |= (1 << (ax & 31))
-				col_chunks[ax * 2 + (ay >> 5)] |= (1 << (ay & 31))
+				_clear_unoccupied_cell(
+					ax,
+					ay,
+					unocc_row_lo,
+					unocc_row_hi,
+					unocc_col_lo,
+					unocc_col_hi
+				)
+				var remaining_slot: int = remaining_slots[c_idx]
+				if remaining_slot >= 0:
+					var remaining_last_slot: int = remaining_cells.size() - 1
+					var remaining_last_cell: int = remaining_cells[remaining_last_slot]
+					remaining_cells[remaining_slot] = remaining_last_cell
+					remaining_slots[remaining_last_cell] = remaining_slot
+					remaining_cells.resize(remaining_last_slot)
+					remaining_slots[c_idx] = -1
+				var boundary_slot: int = boundary_slots[c_idx]
+				if boundary_slot >= 0:
+					var boundary_last_slot: int = boundary_cells.size() - 1
+					var boundary_last_cell: int = boundary_cells[boundary_last_slot]
+					boundary_cells[boundary_slot] = boundary_last_cell
+					boundary_slots[boundary_last_cell] = boundary_slot
+					boundary_cells.resize(boundary_last_slot)
+					boundary_slots[c_idx] = -1
+				var border_slot: int = border_slots[c_idx]
+				if border_slot >= 0:
+					var border_last_slot: int = border_cells.size() - 1
+					var border_last_cell: int = border_cells[border_last_slot]
+					border_cells[border_slot] = border_last_cell
+					border_slots[border_last_cell] = border_slot
+					border_cells.resize(border_last_slot)
+					border_slots[c_idx] = -1
 
 			var arrow: ArrowData = ArrowData.new(next_id, DIR_VECS[best_dir_id], arrow_cells)
+			for bi: int in range(best_len):
+				var source_idx: int = best_body[bi]
+				var source_x: int = source_idx % width
+				var source_y: int = source_idx / width
+				for neighbor_dir: int in range(4):
+					var neighbor_x: int = source_x + DIR_DX[neighbor_dir]
+					var neighbor_y: int = source_y + DIR_DY[neighbor_dir]
+					if (
+						neighbor_x < 0
+						or neighbor_y < 0
+						or neighbor_x >= width
+						or neighbor_y >= height
+					):
+						continue
+					var neighbor_idx: int = neighbor_y * width + neighbor_x
+					if (
+						playable_mask[neighbor_idx] == 0
+						or occupancy[neighbor_idx] != EMPTY_CELL
+						or remaining_slots[neighbor_idx] < 0
+						or boundary_slots[neighbor_idx] >= 0
+					):
+						continue
+					boundary_slots[neighbor_idx] = boundary_cells.size()
+					boundary_cells.append(neighbor_idx)
 			arrows.append(arrow)
 			next_id += 1
 			filled_cells += best_len
+			if best_is_sharp and best_head_idx >= 0 and best_neck_idx >= 0:
+				sharp_tip_mask[best_head_idx] = 0
+				sharp_neck_counts[best_neck_idx] = maxi(0, sharp_neck_counts[best_neck_idx] - 1)
+			var placed_component: int = component_ids[best_body[0]]
+			if placed_component >= 0:
+				covered_components[placed_component] = 1
 			var placed_tier: int = classify_length_tier(best_len, width >= 32 or height >= 32)
 			if placed_tier == LengthTier.LONG or placed_tier == LengthTier.VERY_LONG:
 				large_cells_used += best_len
-			if pass_idx == 0:
+			if border_pass:
+				border_phase_arrows += 1
+			if tiered_pass:
 				tier_slot += 1
 
 			var head_cell_idx: int = best_body[0]
@@ -768,10 +1450,163 @@ func _attempt_generate(
 				rx += r_dx
 				ry += r_dy
 
+	var pocket_found: bool = true
+	while pocket_found:
+		pocket_found = false
+		for boundary_pass: int in range(2):
+			for remaining_index: int in range(remaining_cells.size()):
+				var head_idx: int = remaining_cells[remaining_index]
+				if occupancy[head_idx] != EMPTY_CELL:
+					continue
+				if boundary_pass == 0 and not _is_unoccupied_boundary_cell(
+					head_idx,
+					width,
+					height,
+					playable_mask,
+					occupancy
+				):
+					continue
+				var head_x: int = head_idx % width
+				var head_y: int = head_idx / width
+				for dir_id: int in range(4):
+					var neck_x: int = head_x - DIR_DX[dir_id]
+					var neck_y: int = head_y - DIR_DY[dir_id]
+					if neck_x < 0 or neck_y < 0 or neck_x >= width or neck_y >= height:
+						continue
+					var neck_idx: int = neck_y * width + neck_x
+					if playable_mask[neck_idx] == 0 or occupancy[neck_idx] != EMPTY_CELL:
+						continue
+					if not _is_peel_ray_clear(
+						head_x,
+						head_y,
+						dir_id,
+						width,
+						height,
+						unocc_row_lo,
+						unocc_row_hi,
+						unocc_col_lo,
+						unocc_col_hi
+					):
+						continue
+
+					cur_stamp += 1
+					body_scratch[0] = head_idx
+					body_scratch[1] = neck_idx
+					body_stamp[head_idx] = cur_stamp
+					body_stamp[neck_idx] = cur_stamp
+					var body_len: int = 2
+					var current_idx: int = neck_idx
+					var dx: int = DIR_DX[dir_id]
+					var dy: int = DIR_DY[dir_id]
+					while body_len < 5:
+						var current_x: int = current_idx % width
+						var current_y: int = current_idx / width
+						var best_free_degree: int = 5
+						var chosen_next_idx: int = -1
+						for step_dir: int in range(4):
+							var next_x: int = current_x + DIR_DX[step_dir]
+							var next_y: int = current_y + DIR_DY[step_dir]
+							if next_x < 0 or next_y < 0 or next_x >= width or next_y >= height:
+								continue
+							var next_idx: int = next_y * width + next_x
+							if playable_mask[next_idx] == 0 or occupancy[next_idx] != EMPTY_CELL:
+								continue
+							if body_stamp[next_idx] == cur_stamp:
+								continue
+							if (
+								(dx > 0 and next_y == head_y and next_x > head_x)
+								or (dx < 0 and next_y == head_y and next_x < head_x)
+								or (dy > 0 and next_x == head_x and next_y > head_y)
+								or (dy < 0 and next_x == head_x and next_y < head_y)
+							):
+								continue
+
+							var free_degree: int = 0
+							for neighbor_dir: int in range(4):
+								var neighbor_x: int = next_x + DIR_DX[neighbor_dir]
+								var neighbor_y: int = next_y + DIR_DY[neighbor_dir]
+								if (
+									neighbor_x < 0
+									or neighbor_y < 0
+									or neighbor_x >= width
+									or neighbor_y >= height
+								):
+									continue
+								var neighbor_idx: int = neighbor_y * width + neighbor_x
+								if (
+									playable_mask[neighbor_idx] == 0
+									or occupancy[neighbor_idx] != EMPTY_CELL
+									or body_stamp[neighbor_idx] == cur_stamp
+								):
+									continue
+								if (
+									(dx > 0 and neighbor_y == head_y and neighbor_x > head_x)
+									or (dx < 0 and neighbor_y == head_y and neighbor_x < head_x)
+									or (dy > 0 and neighbor_x == head_x and neighbor_y > head_y)
+									or (dy < 0 and neighbor_x == head_x and neighbor_y < head_y)
+								):
+									continue
+								free_degree += 1
+							if free_degree < best_free_degree:
+								best_free_degree = free_degree
+								chosen_next_idx = next_idx
+
+						if chosen_next_idx < 0:
+							break
+						current_idx = chosen_next_idx
+						body_scratch[body_len] = current_idx
+						body_stamp[current_idx] = cur_stamp
+						body_len += 1
+
+					var arrow_cells: Array[Vector2i] = []
+					arrow_cells.resize(body_len)
+					for body_idx: int in range(body_len):
+						var cell_idx: int = body_scratch[body_len - body_idx - 1]
+						var cell_x: int = cell_idx % width
+						var cell_y: int = cell_idx / width
+						arrow_cells[body_idx] = Vector2i(cell_x, cell_y)
+						occupancy[cell_idx] = next_id
+						_clear_unoccupied_cell(
+							cell_x,
+							cell_y,
+							unocc_row_lo,
+							unocc_row_hi,
+							unocc_col_lo,
+							unocc_col_hi
+						)
+						var remaining_slot: int = remaining_slots[cell_idx]
+						if remaining_slot >= 0:
+							var remaining_last_slot: int = remaining_cells.size() - 1
+							var remaining_last_cell: int = remaining_cells[remaining_last_slot]
+							remaining_cells[remaining_slot] = remaining_last_cell
+							remaining_slots[remaining_last_cell] = remaining_slot
+							remaining_cells.resize(remaining_last_slot)
+							remaining_slots[cell_idx] = -1
+					arrows.append(ArrowData.new(next_id, DIR_VECS[dir_id], arrow_cells))
+					next_id += 1
+					filled_cells += body_len
+					var placed_component: int = component_ids[head_idx]
+					if placed_component >= 0:
+						covered_components[placed_component] = 1
+					pocket_found = true
+					break
+				if pocket_found:
+					break
+			if pocket_found:
+				break
+
 	return {
 		"arrows": arrows,
 		"filled_cells": filled_cells,
+		"border_phase_arrows": border_phase_arrows,
 	}
+
+
+func _first_uncovered_component(covered_components: PackedByteArray) -> int:
+	for component_id: int in range(covered_components.size()):
+		if covered_components[component_id] == 0:
+			return component_id
+	return -1
 
 
 func _verify_solvable(level: LevelData) -> bool:
@@ -782,17 +1617,10 @@ func _verify_solvable(level: LevelData) -> bool:
 	if sim.get_remaining_count() != level.arrows.size():
 		return false
 
-	# First verify exact reverse-construction peel via BoardState in O(arrows)
-	for i: int in range(level.arrows.size() - 1, -1, -1):
-		if not sim.try_remove_arrow(level.arrows[i].id):
-			break
-	while not sim.is_cleared():
-		var hint_id: int = sim.get_hint_arrow_id()
-		if hint_id == BoardState.EMPTY_CELL:
+	for arrow: ArrowData in level.arrows:
+		if not sim.try_remove_arrow(arrow.id):
 			return false
-		if not sim.try_remove_arrow(hint_id):
-			return false
-	return true
+	return sim.is_cleared()
 
 
 func _count_playable(mask: PackedByteArray) -> int:

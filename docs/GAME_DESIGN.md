@@ -50,9 +50,9 @@ Designed for one-handed portrait Android play across tall (`20:9`–`21:9`), sta
 ---
 
 ## 3. Core Screen Composition
-- **Home Screen (`HomeView`):** Boots cleanly into **Rocket Ruin** with a top-right **Settings** gear button (opening the Sound/Vibration modal) and three primary mode cards: **Infinite** (shows current saved level), **Shapes (10×10)** (opens the scrollable 2-column Shape Picker with live `_draw()` mini-silhouette previews and cleared counts), and **Grids** (5 fixed difficulty presets `9×9`–`64×64` plus validated `Custom` `5–64` width/height play).
+- **Home Screen (`HomeView`):** Boots cleanly into **Rocket Ruin** with a top-right **Settings** gear button (opening the Sound/Vibration modal) and three primary mode cards: **Infinite** (shows current saved level), **Shapes (10×10)** (opens the scrollable Shape Picker with a prominent full-width Random Shapes card, then 6 fixed-shape cards), and **Grids** (5 fixed difficulty presets `9×9`–`64×64` plus validated `Custom` `5–64` width/height play).
 ### 3.1 Portrait Gameplay Layout
-Includes `%TopBar` (**Home** button + `Level N` / `<Shape Name> #N` / `W×H #N` + vector `HeartsView`), centered `%BoardRoot` (rendering individual stone tiles and rune dots only on playable cells when masked, with smooth pinch-to-zoom and single-finger drag-to-pan on boards larger than comfortable static thumb scale `16×16`–`64×64`), and thumb-friendly `%BottomBar` (**Restart** + **Hint**).
+Includes `%TopBar` (**Home** button + `Level N` / `<Shape Name> #N` / `Random · <Silhouette> #N` / `W×H #N` + vector `HeartsView`), centered `%BoardRoot` (a unified rectangular backing and faint grid dots; Shapes boards use a white paper canvas with monochrome ink arrows, while Infinite/Grids retain the dark board and five-tier arrow colors), and thumb-friendly `%BottomBar` (**Restart** + **Hint**).
 - **Top HUD Bar:** Level indicator (`Level N`), 3 heart indicators, and (Phase 3+) **Level Select** and **Settings** triggers—dynamically inset below `DisplayServer.get_display_safe_area()`.
 - **Center Board Area (`BoardRoot`):** Centered square `N × N` grid scaled dynamically to available width/height so `5×5` through `9×9` boards never clip or overlap the HUD.
 - **Bottom Action Bar (Sub-Phase 2.2+):** Compact, thumb-friendly **Restart** and **Hint** buttons positioned cleanly above Android bottom gesture insets.
@@ -155,8 +155,9 @@ Generated boards use five explicit arrow-length tiers: **Very Short** (`2–3` c
   - Levels `16–25` (**Challenging**): `8×8`
   - Levels `26+` (**Master / Endless**): `9×9` with progressive density/seed variation (`9999+`)
   - Any unlocked level (`1..highest_level_reached`) can be replayed via the Home **Levels** modal without regressing `highest_level_reached`.
-- **Shapes (`10×10`) Mode:** 6 curated zero-orphan ruin silhouettes (`Heart`, `Rocket`, `Diamond`, `Cross`, `Ring`, `Hourglass`), playable continuously via per-shape puzzle indices (`#1`, `#2`, ...) under **Void = Open Air** rules (empty cutouts/notches are transparent open air; pieces on opposite lobes block until cleared), displaying per-shape clear badges (`Cleared ×N`).
-- **Grids Mode:** 5 fixed presets (`9×9 Easy`, `16×16 Hard`, `32×32 Pro`, `48×48 Extreme`, `64×64 God`) with per-preset clear badges (`Cleared ×N`) plus validated **Custom** `5–64` width/height boards (`GridPresets`). Large grids (`>= 15` / below static thumb scale) support smooth pinch-to-zoom and drag-to-pan with multi-touch heart-loss protection.
+- **Shapes (`10×10`) Mode:** 6 curated zero-orphan ruin silhouettes (`Heart`, `Rocket`, `Diamond`, `Cross`, `Ring`, `Hourglass`), playable continuously via per-shape puzzle indices (`#1`, `#2`, ...) under **Void = Open Air** rules (empty cutouts/notches are transparent open air; pieces on opposite lobes block until cleared), displaying per-shape clear badges (`Cleared ×N`). Like Random Shapes, these masked boards use the deterministic Border-First → Interior Fill generation phases.
+- **Random Shapes Mode:** The Shapes page offers 10 vector-rasterized silhouettes (`Star`, `Heart`, `Crown`, `Sword`, `Lightning`, `Rocket`, `Shield`, `Rook`, `Knight`, `Cat`) at `30×30`–`36×36`. Polygon and implicit-curve geometry is sampled at normalized cell centers and cached per session; pruning removes only isolated zero-neighbor pixels, preserving one-neighbor sharp tips. The Knight is a left-facing Staunton profile with a concave throat and four-row detached pedestal; the Rook also has a four-row pedestal, while the Cat's eye voids are mirrored elliptical cutouts. Each win selects a different silhouette for the next board; Restart regenerates the same one, while a shared `random` clear count tracks wins independently of Infinite progression. Masked generation uses a deterministic two-phase peel: it first builds escape-valid arrows entirely within the 8-connected silhouette border, prioritizing true one-neighbor tips, then fills remaining border pockets and interior cells with the existing tiered placement and pocket-fill passes. Global occupancy bitmasks still validate every escape ray against all remaining active cells in either phase. The generator targets at least 93% active-cell fill for Random Shapes and at least 92% final border-cell coverage while preserving exact placement-order solvability. Masked Shapes boards use a white paper canvas, subtle slate dots, and uniform dark-ink arrows; hints use cobalt and blocked feedback uses crimson for contrast. Masked boards frame the active bounding box with one cell of breathing room, and arrows alone define the silhouette, including disconnected pedestals. Void cells remain open air for rays and cannot be tapped.
+- **Shapes Difficulties (`Easy`, `Hard`, `Extreme`, `God`):** Launching **Shapes** or tapping **Next** randomly selects a non-repeating silhouette and one of 4 resolution-scaled difficulties defined in `GameConfig.get_shape_difficulty_spec()` (`Easy` `0.75×`, `Hard` `1.00×`, `Extreme` `1.35×`, `God` `1.70×`, clamped to `20–62` cells per axis). Restart replays the current silhouette and difficulty.
 | Tier | Levels | Grid Size | Max Piece Length | Difficulty Focus |
 | :--- | :--- | :--- | :--- | :--- |
 | Tier 1 — Ruins Gate | 001 – 010 | `5×5` | 3 | Clean onboarding, forgiving open starts |
@@ -181,7 +182,7 @@ Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Pl
 
 ### 9.1 Art Direction Evolution
 - **`v1.0.0` (Base Build):** Minimalist vector lines (`Line2D` + `Polygon2D` heads) on a clean backdrop, paired with finished Rocket Ruin launcher icons (`icon_512.png`), feature graphic, and `#0D192B` boot splash.
-- **`v1.0.2` (Sub-Phase 2.3 Theme Pass — Implemented):** Full cohesion with the Rocket Ruin brand—dark night-slate background (`#0D192B`), rounded ancient-stone board surface (`#1B2B44` with `#2B4060` border), glowing cyan rune grid dots (`#42DFFF`), high-contrast piece palette (`#2B9E98`, `#E0713C`, `#F2B84B`, `#8E74C9`, `#4CAF6E`), custom `_draw()` vector `HeartsView` replacing system-font `♥` glyphs, rounded `StyleBoxFlat` popup cards (`#16243A`) and 5-state styled buttons (`UIStyles`), and lightweight `CPUParticles2D` launch sparks (`12` particles, `0.35 s` lifetime, skipped under `reduced_motion`).
+- **`v1.0.2` (Sub-Phase 2.3 Theme Pass — Implemented):** Full cohesion with the Rocket Ruin brand—dark night-slate background (`#0D192B`), rounded ancient-stone board surface (`#1B2B44` with `#2B4060` border), glowing cyan rune grid dots (`#42DFFF`), and matte five-tier arrow colors and sparks on Infinite/Grids. Shapes use a white canvas with uniform dark ink, cobalt hints, crimson blocked feedback, and matching monochrome previews. Custom `_draw()` vector `HeartsView` replaces system-font `♥` glyphs; rounded `StyleBoxFlat` popup cards (`#16243A`) and 5-state styled buttons (`UIStyles`) complete the HUD theme. Launch sparks use `12` particles with a `0.35 s` lifetime and are skipped under `reduced_motion`.
 
 ### 9.2 Target Design Tokens (Sub-Phase 2.3+)
 | Token | Hex | Usage |
@@ -189,10 +190,19 @@ Explicitly out of scope until Phase 2 (`v1.1.0`) reaches Production on Google Pl
 | Deep Night Sky | `#0D192B` | Boot splash & outer backdrop |
 | Ruin Panel Surface | `#16243A` | Top/bottom bars, popup cards, Settings modal |
 | Board Surface | `#1B2B44` | Rounded board backing container |
-| Rune Glow Cyan | `#42DFFF` | Grid rune dots, hint pulse, accent highlights |
-| Piece Palette | `#2B9E98`, `#E0713C`, `#F2B84B`, `#8E74C9`, `#4CAF6E` | High-contrast playable pieces |
-| Error / Blocked | `#E55353` | Blocked bump flash & heart loss highlight |
+| Rune Glow Cyan | `#42DFFF` | Grid rune dots |
+| Very Short (2–3 cells) | `#74B3CE` | Calm sky blue; easiest tier |
+| Short (4–6 cells) | `#76BA8E` | Soft sage green; safe/go |
+| Medium (7–12 cells) | `#DEC06E` | Warm ochre; mild caution |
+| Long (13–22 cells) | `#DF8B4D` | Burnt terracotta; warning/hard |
+| Very Long (23+ cells) | `#E06366` | Matte crimson; danger/hardest |
+| Blocked Flash | `#FFE4E4` → `#FF3B3B` → tier color | Brief high-contrast impact peak, red warning, then smooth return |
+| Hint Highlight | `#F8FAFC` | Near-white guaranteed-escape highlight |
 | Primary Text | `#F3F6FC` | HUD labels, titles, buttons |
+
+Blocked taps begin at the pale impact peak, blend into the blocked red, then return to the arrow's tier color. With `SaveManager.reduced_motion`, the same single smooth color pulse runs without bump movement or strobing.
+
+Shapes and Random Shapes use procedural length quotas based on active cells, but render every arrow in uniform `#1A202C` ink on a `#FAFAFA` canvas. Infinite and Grids remain on the dark `#1B2B44` board with the five-tier matte palette and tier-colored sparks. Large-arrow budgets and tier minimums are calculated from active silhouette cells rather than the full rectangular canvas. Every disconnected active island must receive arrows, and cross-island rays pass through void gaps while still respecting blockers on other islands. Arrow tracks use a thin `0.22 × cell_size` stroke, a `0.24 × cell_size` square-capped tail extension aligned to the original first grid step, and a crisp triangular head; simplified shaft polylines stay axis-aligned, with the head pullback clamped within the neck-to-head segment and filled square joins keeping fine lines continuous through 90° turns.
 
 ### 9.3 Audio & Haptics
 - **Escape Whoosh/Pop:** Soft tonal pop whose pitch steps up cleanly on consecutive successful clears (streak feel), resetting on blocked tap or idle pause.

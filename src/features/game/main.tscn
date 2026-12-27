@@ -2,8 +2,8 @@
 
 [ext_resource type="Script" uid="uid://c4h1mge22w4r8" path="res://src/features/board/board_view.gd" id="script_board_view"]
 [ext_resource type="Script" uid="uid://bjtq2pmpu163y" path="res://src/features/game/game_controller.gd" id="script_game_ctrl"]
-[ext_resource type="Script" path="res://src/features/game/hearts_view.gd" id="script_hearts_view"]
-[ext_resource type="Script" path="res://src/features/home/home_view.gd" id="script_home_view"]
+[ext_resource type="Script" uid="uid://c4xnkd3x81ssw" path="res://src/features/game/hearts_view.gd" id="script_hearts_view"]
+[ext_resource type="Script" uid="uid://d21na2anpk0to" path="res://src/features/home/home_view.gd" id="script_home_view"]
 
 [node name="Main" type="Node2D" unique_id=1789773252]
 script = ExtResource("script_game_ctrl")
@@ -27,7 +27,7 @@ script = ExtResource("script_board_view")
 
 [node name="UI" type="CanvasLayer" parent="." unique_id=2020752129]
 
-[node name="TopHudBg" type="ColorRect" parent="UI"]
+[node name="TopHudBg" type="ColorRect" parent="UI" unique_id=873277851]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 10
@@ -36,7 +36,7 @@ offset_bottom = 124.0
 grow_horizontal = 2
 color = Color(0.050980393, 0.09803922, 0.16862746, 0.96)
 
-[node name="BottomHudBg" type="ColorRect" parent="UI"]
+[node name="BottomHudBg" type="ColorRect" parent="UI" unique_id=346064137]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 12
@@ -60,7 +60,7 @@ offset_bottom = 112.0
 grow_horizontal = 2
 theme_override_constants/separation = 16
 
-[node name="HomeButton" type="Button" parent="UI/TopBar"]
+[node name="HomeButton" type="Button" parent="UI/TopBar" unique_id=1719053313]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(124, 52)
 layout_mode = 2
@@ -72,7 +72,6 @@ text = "Home"
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-size_flags_vertical = 4
 theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
 theme_override_font_sizes/font_size = 30
 text = "Level 1"
@@ -80,14 +79,14 @@ horizontal_alignment = 1
 vertical_alignment = 1
 clip_text = true
 
-[node name="HeartsView" type="Control" parent="UI/TopBar"]
+[node name="HeartsView" type="Control" parent="UI/TopBar" unique_id=1110331749]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(130, 44)
 layout_mode = 2
 size_flags_vertical = 4
 script = ExtResource("script_hearts_view")
 
-[node name="BottomBar" type="HBoxContainer" parent="UI"]
+[node name="BottomBar" type="HBoxContainer" parent="UI" unique_id=2061808805]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 12
@@ -102,7 +101,7 @@ grow_horizontal = 2
 grow_vertical = 0
 theme_override_constants/separation = 24
 
-[node name="RestartButton" type="Button" parent="UI/BottomBar"]
+[node name="RestartButton" type="Button" parent="UI/BottomBar" unique_id=471706770]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
@@ -110,7 +109,7 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "Restart"
 
-[node name="HintButton" type="Button" parent="UI/BottomBar"]
+[node name="HintButton" type="Button" parent="UI/BottomBar" unique_id=1351006106]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
@@ -118,7 +117,7 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "Hint"
 
-[node name="ResetViewButton" type="Button" parent="UI/BottomBar"]
+[node name="ResetViewButton" type="Button" parent="UI/BottomBar" unique_id=1141041266]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(0, 72)
@@ -127,7 +126,7 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 26
 text = "Reset View"
 
-[node name="HomeView" type="Control" parent="UI"]
+[node name="HomeView" type="Control" parent="UI" unique_id=444944285]
 unique_name_in_owner = true
 layout_mode = 3
 anchors_preset = 15
@@ -147,7 +146,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.024, 0.055, 0.102, 0.72)
 
-[node name="ResultCard" type="PanelContainer" parent="UI/ResultPopup"]
+[node name="ResultCard" type="PanelContainer" parent="UI/ResultPopup" unique_id=1871660359]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(480, 0)
 layout_mode = 1
@@ -165,8 +164,8 @@ grow_vertical = 2
 
 [node name="Panel" type="VBoxContainer" parent="UI/ResultPopup/ResultCard" unique_id=1337331427]
 layout_mode = 2
-alignment = 1
 theme_override_constants/separation = 24
+alignment = 1
 
 [node name="StatusLabel" type="Label" parent="UI/ResultPopup/ResultCard/Panel" unique_id=1294622021]
 unique_name_in_owner = true
@@ -184,7 +183,7 @@ size_flags_horizontal = 4
 theme_override_font_sizes/font_size = 28
 text = "Next Level"
 
-[node name="QuitPopup" type="ColorRect" parent="UI"]
+[node name="QuitPopup" type="ColorRect" parent="UI" unique_id=1883178962]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 15
@@ -194,7 +193,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.024, 0.055, 0.102, 0.72)
 
-[node name="QuitCard" type="PanelContainer" parent="UI/QuitPopup"]
+[node name="QuitCard" type="PanelContainer" parent="UI/QuitPopup" unique_id=2076734509]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(480, 0)
 layout_mode = 1
@@ -210,12 +209,12 @@ offset_bottom = 120.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Panel" type="VBoxContainer" parent="UI/QuitPopup/QuitCard"]
+[node name="Panel" type="VBoxContainer" parent="UI/QuitPopup/QuitCard" unique_id=211357498]
 layout_mode = 2
-alignment = 1
 theme_override_constants/separation = 24
+alignment = 1
 
-[node name="QuitLabel" type="Label" parent="UI/QuitPopup/QuitCard/Panel"]
+[node name="QuitLabel" type="Label" parent="UI/QuitPopup/QuitCard/Panel" unique_id=278354143]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
@@ -223,11 +222,11 @@ theme_override_font_sizes/font_size = 36
 text = "Exit Rocket Ruin?"
 horizontal_alignment = 1
 
-[node name="Buttons" type="HBoxContainer" parent="UI/QuitPopup/QuitCard/Panel"]
+[node name="Buttons" type="HBoxContainer" parent="UI/QuitPopup/QuitCard/Panel" unique_id=831208795]
 layout_mode = 2
 theme_override_constants/separation = 20
 
-[node name="QuitCancelButton" type="Button" parent="UI/QuitPopup/QuitCard/Panel/Buttons"]
+[node name="QuitCancelButton" type="Button" parent="UI/QuitPopup/QuitCard/Panel/Buttons" unique_id=1171661986]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 72)
 layout_mode = 2
@@ -235,7 +234,7 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "Cancel"
 
-[node name="QuitConfirmButton" type="Button" parent="UI/QuitPopup/QuitCard/Panel/Buttons"]
+[node name="QuitConfirmButton" type="Button" parent="UI/QuitPopup/QuitCard/Panel/Buttons" unique_id=1990359683]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 72)
 layout_mode = 2
@@ -243,7 +242,7 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "Exit"
 
-[node name="SettingsPopup" type="ColorRect" parent="UI"]
+[node name="SettingsPopup" type="ColorRect" parent="UI" unique_id=1776383036]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 15
@@ -253,7 +252,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.024, 0.055, 0.102, 0.72)
 
-[node name="SettingsCard" type="PanelContainer" parent="UI/SettingsPopup"]
+[node name="SettingsCard" type="PanelContainer" parent="UI/SettingsPopup" unique_id=634385067]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(480, 0)
 layout_mode = 1
@@ -269,12 +268,12 @@ offset_bottom = 170.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Panel" type="VBoxContainer" parent="UI/SettingsPopup/SettingsCard"]
+[node name="Panel" type="VBoxContainer" parent="UI/SettingsPopup/SettingsCard" unique_id=4496111]
 layout_mode = 2
-alignment = 1
 theme_override_constants/separation = 20
+alignment = 1
 
-[node name="SettingsTitle" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel"]
+[node name="SettingsTitle" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel" unique_id=1633420797]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
@@ -282,11 +281,11 @@ theme_override_font_sizes/font_size = 34
 text = "Settings"
 horizontal_alignment = 1
 
-[node name="SoundRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel"]
+[node name="SoundRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel" unique_id=771576074]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="SoundLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/SoundRow"]
+[node name="SoundLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/SoundRow" unique_id=1055256654]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -294,19 +293,19 @@ theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
 theme_override_font_sizes/font_size = 26
 text = "Sound"
 
-[node name="SoundToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/SoundRow"]
+[node name="SoundToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/SoundRow" unique_id=373851770]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(128, 56)
 layout_mode = 2
-toggle_mode = true
 theme_override_font_sizes/font_size = 22
+toggle_mode = true
 text = "ON"
 
-[node name="VibrationRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel"]
+[node name="VibrationRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel" unique_id=1990788010]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="VibrationLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/VibrationRow"]
+[node name="VibrationLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/VibrationRow" unique_id=1509916070]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -314,19 +313,19 @@ theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
 theme_override_font_sizes/font_size = 26
 text = "Vibration"
 
-[node name="VibrationToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/VibrationRow"]
+[node name="VibrationToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/VibrationRow" unique_id=915634764]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(128, 56)
 layout_mode = 2
-toggle_mode = true
 theme_override_font_sizes/font_size = 22
+toggle_mode = true
 text = "ON"
 
-[node name="ReducedMotionRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel"]
+[node name="ReducedMotionRow" type="HBoxContainer" parent="UI/SettingsPopup/SettingsCard/Panel" unique_id=81849664]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="ReducedMotionLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/ReducedMotionRow"]
+[node name="ReducedMotionLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel/ReducedMotionRow" unique_id=577813540]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -334,15 +333,15 @@ theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
 theme_override_font_sizes/font_size = 26
 text = "Reduced Motion"
 
-[node name="ReducedMotionToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/ReducedMotionRow"]
+[node name="ReducedMotionToggleButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel/ReducedMotionRow" unique_id=389387940]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(128, 56)
 layout_mode = 2
-toggle_mode = true
 theme_override_font_sizes/font_size = 22
+toggle_mode = true
 text = "OFF"
 
-[node name="SettingsCloseButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel"]
+[node name="SettingsCloseButton" type="Button" parent="UI/SettingsPopup/SettingsCard/Panel" unique_id=1719125738]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(220, 64)
 layout_mode = 2
@@ -350,7 +349,7 @@ size_flags_horizontal = 4
 theme_override_font_sizes/font_size = 26
 text = "Close"
 
-[node name="SettingsVersionLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel"]
+[node name="SettingsVersionLabel" type="Label" parent="UI/SettingsPopup/SettingsCard/Panel" unique_id=1944059564]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.56078434, 0.6431373, 0.76862746, 1)
@@ -358,7 +357,7 @@ theme_override_font_sizes/font_size = 16
 text = "Rocket Ruin"
 horizontal_alignment = 1
 
-[node name="LevelsPopup" type="ColorRect" parent="UI"]
+[node name="LevelsPopup" type="ColorRect" parent="UI" unique_id=346949861]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 15
@@ -368,7 +367,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.024, 0.055, 0.102, 0.72)
 
-[node name="LevelsCard" type="PanelContainer" parent="UI/LevelsPopup"]
+[node name="LevelsCard" type="PanelContainer" parent="UI/LevelsPopup" unique_id=798297787]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(540, 680)
 layout_mode = 1
@@ -384,15 +383,15 @@ offset_bottom = 340.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Panel" type="VBoxContainer" parent="UI/LevelsPopup/LevelsCard"]
+[node name="Panel" type="VBoxContainer" parent="UI/LevelsPopup/LevelsCard" unique_id=258705458]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="Header" type="HBoxContainer" parent="UI/LevelsPopup/LevelsCard/Panel"]
+[node name="Header" type="HBoxContainer" parent="UI/LevelsPopup/LevelsCard/Panel" unique_id=2100353698]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="LevelsTitle" type="Label" parent="UI/LevelsPopup/LevelsCard/Panel/Header"]
+[node name="LevelsTitle" type="Label" parent="UI/LevelsPopup/LevelsCard/Panel/Header" unique_id=215191769]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -400,19 +399,19 @@ theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)
 theme_override_font_sizes/font_size = 32
 text = "Infinite Levels"
 
-[node name="LevelsCloseButton" type="Button" parent="UI/LevelsPopup/LevelsCard/Panel/Header"]
+[node name="LevelsCloseButton" type="Button" parent="UI/LevelsPopup/LevelsCard/Panel/Header" unique_id=1166427198]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 52)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Close"
 
-[node name="Scroll" type="ScrollContainer" parent="UI/LevelsPopup/LevelsCard/Panel"]
+[node name="Scroll" type="ScrollContainer" parent="UI/LevelsPopup/LevelsCard/Panel" unique_id=174382465]
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
 
-[node name="LevelsGrid" type="GridContainer" parent="UI/LevelsPopup/LevelsCard/Panel/Scroll"]
+[node name="LevelsGrid" type="GridContainer" parent="UI/LevelsPopup/LevelsCard/Panel/Scroll" unique_id=55229717]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -420,7 +419,7 @@ theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 12
 columns = 4
 
-[node name="LoadingOverlay" type="ColorRect" parent="UI"]
+[node name="LoadingOverlay" type="ColorRect" parent="UI" unique_id=266207479]
 unique_name_in_owner = true
 visible = false
 anchors_preset = 15
@@ -430,7 +429,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.024, 0.055, 0.102, 0.72)
 
-[node name="LoadingCard" type="PanelContainer" parent="UI/LoadingOverlay"]
+[node name="LoadingCard" type="PanelContainer" parent="UI/LoadingOverlay" unique_id=1350120451]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(440, 0)
 layout_mode = 1
@@ -446,7 +445,7 @@ offset_bottom = 70.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="LoadingLabel" type="Label" parent="UI/LoadingOverlay/LoadingCard"]
+[node name="LoadingLabel" type="Label" parent="UI/LoadingOverlay/LoadingCard" unique_id=725445220]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9529412, 0.9647059, 0.9882353, 1)

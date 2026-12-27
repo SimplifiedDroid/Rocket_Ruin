@@ -39,8 +39,10 @@ var _mouse_last_pos: Vector2 = Vector2.ZERO
 var _dots_layer: Node2D = null
 var _sparks_pool: EscapeSparksPool = null
 var _board_style: StyleBoxFlat = null
-var _tile_style: StyleBoxFlat = null
+var is_shape_board: bool = false
 var _shape_mask: PackedByteArray = PackedByteArray()
+var _render_min_cell: Vector2 = Vector2.ZERO
+var _render_size_cells: Vector2 = Vector2.ZERO
 var _cell_to_arrow: PackedInt32Array = PackedInt32Array()
 var _arrow_views: Dictionary[int, ArrowView] = {}
 
@@ -57,16 +59,17 @@ func build_board(level: LevelData, viewport_size: Vector2) -> void:
 	_grid_w = level.width
 	_grid_h = level.height
 	_shape_mask = level.shape_mask.duplicate()
+	is_shape_board = _shape_mask.size() > 0
+	_update_render_bounds()
 	_cell_to_arrow.resize(_grid_w * _grid_h)
 	_cell_to_arrow.fill(-1)
 	_layout(viewport_size)
 
-	for i: int in range(level.arrows.size()):
-		var data: ArrowData = level.arrows[i]
+	for data: ArrowData in level.arrows:
 		var view: ArrowView = ArrowView.new()
 		add_child(view)
-		var color: Color = GameConfig.PALETTE[i % GameConfig.PALETTE.size()]
-		view.setup(data, _cell_size, _grid_w, _grid_h, color)
+		var color: Color = GameConfig.get_arrow_color(data.cells.size(), is_shape_board)
+		view.setup(data, _cell_size, _grid_w, _grid_h, color, is_shape_board)
 		_arrow_views[data.id] = view
 		for cell: Vector2i in data.cells:
 			if cell.x >= 0 and cell.y >= 0 and cell.x < _grid_w and cell.y < _grid_h:
@@ -88,7 +91,10 @@ func clear_board() -> void:
 	if not is_equal_approx(_last_emitted_zoom, 1.0):
 		_last_emitted_zoom = 1.0
 		zoom_changed.emit(1.0)
+	is_shape_board = false
 	_shape_mask = PackedByteArray()
+	_render_min_cell = Vector2.ZERO
+	_render_size_cells = Vector2.ZERO
 	_cell_to_arrow.resize(0)
 	for child: Node in get_children():
 		if child is ArrowView or child is CPUParticles2D:
@@ -150,8 +156,12 @@ func set_zoom_at_screen_pos(target_zoom: float, focus_screen_pos: Vector2) -> vo
 	var focus_local: Vector2 = (focus_world - position) / maxf(0.001, _zoom)
 	_zoom = clampf(target_zoom, 1.0, _max_zoom)
 	var board_center_fit: Vector2 = _get_playable_center()
-	var board_local_size: Vector2 = Vector2(float(_grid_w), float(_grid_h)) * _cell_size
-	_pan_offset = focus_world - focus_local * _zoom - board_center_fit + (board_local_size * 0.5) * _zoom
+	_pan_offset = (
+		focus_world
+		- focus_local * _zoom
+		- board_center_fit
+		+ _get_render_center_local() * _zoom
+	)
 	_apply_transform()
 
 
@@ -259,7 +269,11 @@ func play_arrow_escape(arrow_id: int, reduced_motion_override: int = -1) -> void
 			var save_mgr: Node = get_node_or_null("/root/SaveManager")
 			if save_mgr != null:
 				is_reduced = bool(save_mgr.get("reduced_motion"))
-		_sparks_pool.burst_at(head_world, view.get_base_color().lerp(GameConfig.RUNE_CYAN, 0.38), is_reduced)
+		_sparks_pool.burst_at(
+			head_world,
+			GameConfig.get_arrow_color(view.cells.size(), is_shape_board),
+			is_reduced
+		)
 
 	var travel: float = float(maxi(_grid_w, _grid_h)) + float(view.cells.size()) + 1.5
 	view.play_escape(travel, reduced_motion_override, not use_pool)
@@ -478,8 +492,12 @@ func _apply_pinch_delta(zoom_factor: float, prev_mid_screen: Vector2, cur_mid_sc
 	var focus_local: Vector2 = (prev_mid_world - position) / maxf(0.001, _zoom)
 	_zoom = clampf(_zoom * zoom_factor, 1.0, _max_zoom)
 	var board_center_fit: Vector2 = _get_playable_center()
-	var board_local_size: Vector2 = Vector2(float(_grid_w), float(_grid_h)) * _cell_size
-	_pan_offset = cur_mid_world - focus_local * _zoom - board_center_fit + (board_local_size * 0.5) * _zoom
+	_pan_offset = (
+		cur_mid_world
+		- focus_local * _zoom
+		- board_center_fit
+		+ _get_render_center_local() * _zoom
+	)
 	_apply_transform()
 
 
@@ -500,9 +518,19 @@ func _layout(viewport_size: Vector2) -> void:
 	_viewport_size = viewport_size
 	var usable_w: float = maxf(1.0, viewport_size.x - _horizontal_inset)
 	var usable_h: float = maxf(1.0, viewport_size.y - (_top_inset + _bottom_inset))
-	_cell_size = maxf(1.0, floorf(minf(usable_w / float(_grid_w), usable_h / float(_grid_h))))
+	_cell_size = maxf(
+		1.0,
+		floorf(
+			minf(
+				usable_w / maxf(1.0, _render_size_cells.x),
+				usable_h / maxf(1.0, _render_size_cells.y)
+			)
+		)
+	)
 	if is_navigation_enabled():
 		_max_zoom = maxf(2.0, GameConfig.MAX_ZOOM_CELL_SIZE / maxf(1.0, _cell_size))
+		if maxi(_grid_w, _grid_h) >= 40:
+			_max_zoom = maxf(_max_zoom, 4.5)
 	else:
 		_max_zoom = 1.0
 		_zoom = 1.0
@@ -518,13 +546,46 @@ func _get_playable_center() -> Vector2:
 	)
 
 
+func _update_render_bounds() -> void:
+	_render_min_cell = Vector2.ZERO
+	_render_size_cells = Vector2(float(_grid_w), float(_grid_h))
+	if _shape_mask.is_empty() or _shape_mask.size() != _grid_w * _grid_h:
+		return
+
+	var min_x: int = _grid_w
+	var min_y: int = _grid_h
+	var max_x: int = -1
+	var max_y: int = -1
+	for idx: int in range(_shape_mask.size()):
+		if _shape_mask[idx] == 0:
+			continue
+		var x: int = idx % _grid_w
+		var y: int = idx / _grid_w
+		min_x = mini(min_x, x)
+		min_y = mini(min_y, y)
+		max_x = maxi(max_x, x)
+		max_y = maxi(max_y, y)
+	if max_x < min_x or max_y < min_y:
+		return
+
+	_render_min_cell = Vector2(float(min_x - 1), float(min_y - 1))
+	_render_size_cells = Vector2(
+		float(max_x - min_x + 3),
+		float(max_y - min_y + 3)
+	)
+
+
+func _get_render_center_local() -> Vector2:
+	return (_render_min_cell + _render_size_cells * 0.5) * _cell_size
+
+
 func _apply_transform() -> void:
 	if _grid_w <= 0 or _grid_h <= 0:
 		scale = Vector2.ONE
 		return
 	_zoom = clampf(_zoom, 1.0, _max_zoom)
-	var board_local_size: Vector2 = Vector2(float(_grid_w), float(_grid_h)) * _cell_size
-	var scaled_size: Vector2 = board_local_size * _zoom
+	var render_local_size: Vector2 = _render_size_cells * _cell_size
+	var scaled_size: Vector2 = render_local_size * _zoom
 	var usable_w: float = maxf(1.0, _viewport_size.x - _horizontal_inset)
 	var usable_h: float = maxf(1.0, _viewport_size.y - (_top_inset + _bottom_inset))
 
@@ -540,7 +601,7 @@ func _apply_transform() -> void:
 
 	var board_center: Vector2 = _get_playable_center() + _pan_offset
 	scale = Vector2(_zoom, _zoom)
-	position = board_center - scaled_size * 0.5
+	position = board_center - _get_render_center_local() * _zoom
 	if not is_equal_approx(_last_emitted_zoom, _zoom):
 		_last_emitted_zoom = _zoom
 		zoom_changed.emit(_zoom)
@@ -550,45 +611,48 @@ func _draw_dot_grid() -> void:
 	if _grid_w <= 0 or _grid_h <= 0:
 		return
 
-	var is_masked: bool = not _shape_mask.is_empty()
-	if not is_masked:
-		if _board_style == null:
-			_board_style = UIStyles.create_board_backing_style()
-		var pad: float = clampf(_cell_size * 0.22, 10.0, 18.0)
-		var board_rect: Rect2 = Rect2(
-			-pad,
-			-pad,
-			float(_grid_w) * _cell_size + pad * 2.0,
-			float(_grid_h) * _cell_size + pad * 2.0
-		)
-		_dots_layer.draw_style_box(_board_style, board_rect)
+	var pad: float = _cell_size * GameConfig.BOARD_CARD_PADDING_RATIO
+	var render_top_left: Vector2 = _render_min_cell * _cell_size
+	var render_size: Vector2 = _render_size_cells * _cell_size
+	var board_rect: Rect2 = Rect2(
+		render_top_left - Vector2.ONE * pad,
+		render_size + Vector2.ONE * pad * 2.0
+	)
+	_dots_layer.draw_style_box(_get_board_style(), board_rect)
 
-	if _tile_style == null:
-		_tile_style = StyleBoxFlat.new()
-		_tile_style.bg_color = GameConfig.BOARD_TILE_BG
-		_tile_style.border_color = GameConfig.BOARD_TILE_BORDER
-		_tile_style.set_border_width_all(1)
-		_tile_style.set_corner_radius_all(6)
-
-	var tile_gap: float = maxf(1.5, _cell_size * 0.045)
-	var radius: float = _cell_size * GameConfig.DOT_RADIUS_RATIO
+	var dot_alpha: float = GameConfig.SHAPE_DOT_ALPHA if is_shape_board else GameConfig.GRID_DOT_ALPHA
+	if dot_alpha <= 0.0:
+		return
+	var dot_color: Color = GameConfig.SHAPE_DOT_COLOR if is_shape_board else GameConfig.DOT_COLOR
+	dot_color.a = dot_alpha
+	var core_color: Color = GameConfig.DOT_CORE_COLOR
+	core_color.a = dot_alpha
+	var radius: float = (
+		maxf(1.0, _cell_size * 0.06)
+		if is_shape_board
+		else _cell_size * GameConfig.DOT_RADIUS_RATIO
+	)
 	var core_radius: float = radius * 0.45
-	for y: int in range(_grid_h):
-		for x: int in range(_grid_w):
-			var cell: Vector2i = Vector2i(x, y)
-			if not is_cell_playable(cell):
+	var start_x: int = int(floor(_render_min_cell.x))
+	var start_y: int = int(floor(_render_min_cell.y))
+	var end_x: int = int(ceil(_render_min_cell.x + _render_size_cells.x))
+	var end_y: int = int(ceil(_render_min_cell.y + _render_size_cells.y))
+	for y: int in range(start_y, end_y):
+		for x: int in range(start_x, end_x):
+			if is_shape_board and not is_cell_playable(Vector2i(x, y)):
 				continue
-			if is_masked:
-				var tile_rect: Rect2 = Rect2(
-					float(x) * _cell_size + tile_gap,
-					float(y) * _cell_size + tile_gap,
-					_cell_size - tile_gap * 2.0,
-					_cell_size - tile_gap * 2.0
-				)
-				_dots_layer.draw_style_box(_tile_style, tile_rect)
 			var center: Vector2 = Vector2(float(x) + 0.5, float(y) + 0.5) * _cell_size
-			_dots_layer.draw_circle(center, radius, GameConfig.DOT_COLOR)
-			_dots_layer.draw_circle(center, core_radius, GameConfig.DOT_CORE_COLOR)
+			_dots_layer.draw_circle(center, radius, dot_color)
+			if not is_shape_board:
+				_dots_layer.draw_circle(center, core_radius, core_color)
+
+
+func _get_board_style() -> StyleBoxFlat:
+	if _board_style == null:
+		_board_style = UIStyles.create_board_backing_style()
+	_board_style.bg_color = GameConfig.SHAPE_BOARD_BG if is_shape_board else GameConfig.BOARD_SURFACE
+	_board_style.border_color = GameConfig.SHAPE_BOARD_BORDER if is_shape_board else GameConfig.BOARD_BORDER
+	return _board_style
 
 
 func _pick_arrow_at(world_pos: Vector2) -> int:

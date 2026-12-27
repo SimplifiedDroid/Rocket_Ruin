@@ -5,6 +5,7 @@ signal infinite_selected
 signal levels_menu_requested
 signal shapes_menu_requested
 signal shape_selected(shape_id: String)
+signal random_shapes_selected
 signal grids_menu_requested
 signal grid_selected(width: int, height: int)
 signal settings_requested
@@ -18,11 +19,13 @@ var _grids_page: Control = null
 var _settings_btn: Button = null
 var _infinite_btn: Button = null
 var _infinite_sub_label: Label = null
-var _levels_btn: Button = null
 var _shapes_btn: Button = null
+var _shapes_sub_label: Label = null
 var _grids_btn: Button = null
 var _picker_back_btn: Button = null
 var _shape_grid: GridContainer = null
+var _random_shapes_btn: Button = null
+var _random_shapes_badge: Label = null
 var _grids_back_btn: Button = null
 var _presets_box: VBoxContainer = null
 var _preset_badge_labels: Dictionary[String, Label] = {}
@@ -30,6 +33,18 @@ var _custom_width_input: LineEdit = null
 var _custom_height_input: LineEdit = null
 var _custom_play_btn: Button = null
 var _custom_error_label: Label = null
+
+
+class RandomShapesIcon extends Control:
+	func _draw() -> void:
+		var die_rect: Rect2 = Rect2(7.0, 7.0, 42.0, 42.0)
+		draw_rect(die_rect, GameConfig.BOARD_SURFACE, true)
+		draw_rect(die_rect, GameConfig.RUNE_CYAN, false, 2.0)
+		draw_circle(Vector2(17.0, 17.0), 2.5, GameConfig.TEXT_PRIMARY)
+		draw_circle(Vector2(39.0, 17.0), 2.5, GameConfig.TEXT_PRIMARY)
+		draw_circle(Vector2(28.0, 28.0), 2.5, GameConfig.TEXT_PRIMARY)
+		draw_circle(Vector2(17.0, 39.0), 2.5, GameConfig.TEXT_PRIMARY)
+		draw_circle(Vector2(39.0, 39.0), 2.5, GameConfig.TEXT_PRIMARY)
 
 
 func _ready() -> void:
@@ -49,7 +64,7 @@ func apply_safe_insets(insets: Vector4) -> void:
 	_safe_container.offset_bottom = -(pad_y + insets.w)
 
 
-func show_home(infinite_level: int, highest_level_reached: int = -1) -> void:
+func show_home(infinite_level: int, highest_level_reached: int = -1, random_cleared_count: int = 0) -> void:
 	visible = true
 	if _home_page != null:
 		_home_page.visible = true
@@ -61,11 +76,19 @@ func show_home(infinite_level: int, highest_level_reached: int = -1) -> void:
 		var safe_cur: int = maxi(1, infinite_level)
 		var safe_best: int = maxi(safe_cur, highest_level_reached)
 		_infinite_sub_label.text = GameConfig.TEXT_MODE_INFINITE_PROGRESS_FMT % [safe_cur, safe_best]
+	if _shapes_sub_label != null:
+		var safe_shapes: int = maxi(0, random_cleared_count)
+		_shapes_sub_label.text = (
+			GameConfig.TEXT_BADGE_CLEARED_FMT % safe_shapes
+			if safe_shapes > 0
+			else GameConfig.TEXT_RANDOM_SHAPES_SUB
+		)
 
 
 func show_shape_picker(
 	shapes: Array[ShapeDefinition],
-	cleared_counts: Dictionary[String, int]
+	cleared_counts: Dictionary[String, int],
+	random_cleared_count: int = 0
 ) -> void:
 	visible = true
 	if _home_page != null:
@@ -74,10 +97,14 @@ func show_shape_picker(
 		_shapes_page.visible = true
 	if _grids_page != null:
 		_grids_page.visible = false
+	if _random_shapes_badge != null:
+		_random_shapes_badge.text = GameConfig.TEXT_BADGE_CLEARED_FMT % maxi(0, random_cleared_count)
 	_rebuild_shape_cards(shapes, cleared_counts)
 
 
 func show_grids_picker(grid_cleared_counts: Dictionary[String, int] = {}) -> void:
+	if not GameConfig.ENABLE_GRIDS_MODE:
+		return
 	visible = true
 	if _home_page != null:
 		_home_page.visible = false
@@ -105,6 +132,22 @@ func get_shape_card_count() -> int:
 	if _shape_grid == null:
 		return 0
 	return _shape_grid.get_child_count()
+
+
+func get_random_shapes_card_min_height() -> float:
+	if _random_shapes_btn == null:
+		return 0.0
+	return _random_shapes_btn.custom_minimum_size.y
+
+
+func get_random_shapes_badge_text() -> String:
+	if _random_shapes_badge == null:
+		return ""
+	return _random_shapes_badge.text
+
+
+func press_random_shapes_for_test() -> void:
+	_on_random_shapes_pressed()
 
 
 func get_grid_preset_count() -> int:
@@ -202,31 +245,19 @@ func _build_home_page() -> void:
 	spacer.custom_minimum_size = Vector2(0.0, 10.0)
 	column.add_child(spacer)
 
-	var infinite_row: HBoxContainer = HBoxContainer.new()
-	infinite_row.add_theme_constant_override("separation", 12)
-	column.add_child(infinite_row)
-
 	_infinite_btn = _create_mode_card(
 		GameConfig.TEXT_MODE_INFINITE,
 		GameConfig.TEXT_MODE_INFINITE_PROGRESS_FMT % [1, 1],
 		UIStyles.ButtonVariant.PRIMARY
 	)
-	_infinite_btn.custom_minimum_size = Vector2(304.0, 114.0)
+	_infinite_btn.custom_minimum_size = Vector2(440.0, 114.0)
 	_infinite_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_infinite_btn.pressed.connect(_on_infinite_pressed)
-	infinite_row.add_child(_infinite_btn)
-
-	_levels_btn = Button.new()
-	_levels_btn.text = GameConfig.TEXT_BTN_LEVELS
-	_levels_btn.custom_minimum_size = Vector2(124.0, 114.0)
-	_levels_btn.add_theme_font_size_override("font_size", 24)
-	UIStyles.apply_button_style(_levels_btn, UIStyles.ButtonVariant.SECONDARY)
-	_levels_btn.pressed.connect(_on_levels_pressed)
-	infinite_row.add_child(_levels_btn)
+	column.add_child(_infinite_btn)
 
 	_shapes_btn = _create_mode_card(
-		GameConfig.TEXT_MODE_SHAPES,
-		GameConfig.TEXT_MODE_SHAPES_SUB,
+		GameConfig.TEXT_RANDOM_SHAPES,
+		GameConfig.TEXT_RANDOM_SHAPES_SUB,
 		UIStyles.ButtonVariant.SECONDARY
 	)
 	_shapes_btn.pressed.connect(_on_shapes_pressed)
@@ -238,6 +269,10 @@ func _build_home_page() -> void:
 		UIStyles.ButtonVariant.SECONDARY
 	)
 	_grids_btn.pressed.connect(_on_grids_pressed)
+	if not GameConfig.ENABLE_GRIDS_MODE:
+		_grids_btn.visible = false
+		_grids_btn.disabled = true
+		_grids_btn.focus_mode = Control.FOCUS_NONE
 	column.add_child(_grids_btn)
 
 
@@ -269,6 +304,7 @@ func _create_mode_card(
 	var title_lbl: Label = Label.new()
 	title_lbl.text = title_text
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_lbl.add_theme_font_size_override("font_size", 28)
 	title_lbl.add_theme_color_override("font_color", GameConfig.TEXT_PRIMARY)
@@ -276,6 +312,7 @@ func _create_mode_card(
 
 	var sub_lbl: Label = Label.new()
 	sub_lbl.text = subtitle_text
+	sub_lbl.visible = false
 	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub_lbl.add_theme_font_size_override("font_size", 18)
@@ -284,6 +321,8 @@ func _create_mode_card(
 
 	if variant == UIStyles.ButtonVariant.PRIMARY:
 		_infinite_sub_label = sub_lbl
+	elif title_text == GameConfig.TEXT_RANDOM_SHAPES:
+		_shapes_sub_label = sub_lbl
 
 	return btn
 
@@ -327,12 +366,74 @@ func _build_shapes_page() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_shapes_page.add_child(scroll)
 
+	var content: VBoxContainer = VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 16)
+	scroll.add_child(content)
+
+	_random_shapes_btn = Button.new()
+	_random_shapes_btn.custom_minimum_size = Vector2(0.0, 84.0)
+	_random_shapes_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_random_shapes_btn.tooltip_text = GameConfig.TEXT_RANDOM_SHAPES_SUB
+	UIStyles.apply_button_style(_random_shapes_btn, UIStyles.ButtonVariant.PRIMARY)
+	_random_shapes_btn.pressed.connect(_on_random_shapes_pressed)
+	content.add_child(_random_shapes_btn)
+
+	var random_margin: MarginContainer = MarginContainer.new()
+	random_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	random_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	random_margin.add_theme_constant_override("margin_left", 16)
+	random_margin.add_theme_constant_override("margin_right", 16)
+	random_margin.add_theme_constant_override("margin_top", 8)
+	random_margin.add_theme_constant_override("margin_bottom", 8)
+	_random_shapes_btn.add_child(random_margin)
+
+	var random_row: HBoxContainer = HBoxContainer.new()
+	random_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	random_row.add_theme_constant_override("separation", 14)
+	random_margin.add_child(random_row)
+
+	var random_icon: RandomShapesIcon = RandomShapesIcon.new()
+	random_icon.custom_minimum_size = Vector2(56.0, 56.0)
+	random_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	random_row.add_child(random_icon)
+
+	var random_text: VBoxContainer = VBoxContainer.new()
+	random_text.alignment = BoxContainer.ALIGNMENT_CENTER
+	random_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	random_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	random_text.add_theme_constant_override("separation", 2)
+	random_row.add_child(random_text)
+
+	var random_title: Label = Label.new()
+	random_title.text = GameConfig.TEXT_RANDOM_SHAPES
+	random_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	random_title.add_theme_font_size_override("font_size", 23)
+	random_title.add_theme_color_override("font_color", GameConfig.TEXT_PRIMARY)
+	random_text.add_child(random_title)
+
+	var random_subtitle: Label = Label.new()
+	random_subtitle.text = GameConfig.TEXT_RANDOM_SHAPES_SUB
+	random_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	random_subtitle.add_theme_font_size_override("font_size", 15)
+	random_subtitle.add_theme_color_override("font_color", GameConfig.TEXT_MUTED)
+	random_text.add_child(random_subtitle)
+
+	_random_shapes_badge = Label.new()
+	_random_shapes_badge.text = GameConfig.TEXT_BADGE_CLEARED_FMT % 0
+	_random_shapes_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_random_shapes_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_random_shapes_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_random_shapes_badge.add_theme_font_size_override("font_size", 16)
+	_random_shapes_badge.add_theme_color_override("font_color", GameConfig.TEXT_PRIMARY)
+	random_row.add_child(_random_shapes_badge)
+
 	_shape_grid = GridContainer.new()
 	_shape_grid.columns = 2
 	_shape_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_shape_grid.add_theme_constant_override("h_separation", 16)
 	_shape_grid.add_theme_constant_override("v_separation", 16)
-	scroll.add_child(_shape_grid)
+	content.add_child(_shape_grid)
 
 
 func _build_grids_page() -> void:
@@ -341,6 +442,8 @@ func _build_grids_page() -> void:
 	_grids_page.mouse_filter = Control.MOUSE_FILTER_PASS
 	_grids_page.add_theme_constant_override("separation", 20)
 	_grids_page.visible = false
+	if not GameConfig.ENABLE_GRIDS_MODE:
+		_grids_page.process_mode = Node.PROCESS_MODE_DISABLED
 	_safe_container.add_child(_grids_page)
 
 	var header: HBoxContainer = HBoxContainer.new()
@@ -570,8 +673,7 @@ func _rebuild_shape_cards(
 		var preview: ShapePreview = ShapePreview.new()
 		preview.custom_minimum_size = Vector2(116.0, 116.0)
 		preview.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		var accent: Color = GameConfig.PALETTE[i % GameConfig.PALETTE.size()]
-		preview.set_shape(shape, accent)
+		preview.set_shape(shape)
 		vbox.add_child(preview)
 
 		var name_lbl: Label = Label.new()
@@ -611,7 +713,7 @@ func _on_levels_pressed() -> void:
 
 
 func _on_shapes_pressed() -> void:
-	shapes_menu_requested.emit()
+	random_shapes_selected.emit()
 
 
 func _on_grids_pressed() -> void:
@@ -646,6 +748,10 @@ func _on_custom_input_submitted(_text: String) -> void:
 
 func _on_shape_card_pressed(shape_id: String) -> void:
 	shape_selected.emit(shape_id)
+
+
+func _on_random_shapes_pressed() -> void:
+	random_shapes_selected.emit()
 
 
 func _on_back_to_home_pressed() -> void:

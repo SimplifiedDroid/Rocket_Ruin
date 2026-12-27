@@ -16,6 +16,7 @@ var _tests_passed: int = 0
 var _tests_failed: int = 0
 var _assertions: int = 0
 var _current_test_failed: bool = false
+var _random_shapes_signal_count: int = 0
 
 
 func _initialize() -> void:
@@ -32,6 +33,9 @@ func _run_all_tests() -> void:
 	_run_test("BoardState: hint solves all shipped levels", _test_board_state_hint_solves_all_levels)
 	_run_test("BoardShapes: 6 10x10 silhouettes & zero orphans", _test_board_shapes_library)
 	_run_test("ShapeMasks: 6 masks >= 40 cells & ring void-passthrough", _test_shape_masks_and_ring_void_passthrough)
+	_run_test("ShapeMasks: vector rasterization preserves sharp tips", _test_shape_mask_vector_helpers)
+	_run_test("LevelGenerator: 8-connected masked-shape border masks", _test_shape_border_masks)
+	_run_test("Random Shapes: vector masks, sharp tips & 93% fill", _test_random_shapes_silhouette_generation)
 	_run_test("LevelGenerator: determinism & 100% solvability (Infinite 1..40 & Shapes)", _test_level_generator_determinism_and_solvability)
 	_run_test("LevelLoader: all shipped levels valid & solvable", _test_level_loader_all_levels)
 	_run_test("SaveManager: missing & corrupt file fallback", _test_save_manager_fallbacks)
@@ -39,6 +43,7 @@ func _run_all_tests() -> void:
 	_run_test("SaveManager: shape progress round-trip & reset", _test_save_manager_shape_progress)
 	_run_test("BoardView: safe-area viewport inset conversion", _test_safe_area_conversion)
 	_run_test("BoardView: multi-touch guard, hint & tap tolerance", _test_board_view_touch_guard_and_ergonomics)
+	_run_test("GameConfig & ArrowView: matte length colors and blocked impact flash", _test_arrow_tier_colors_and_blocked_flash)
 	_run_test("AudioManager: pool size, streak pitch cap, reset & mute", _test_audio_manager)
 	_run_test("HeartsView: clamping, active/lost counts & loss animation", _test_hearts_view)
 	_run_test("UIStyles & Sparks: StyleBoxFlat tokens and reduced_motion sparks", _test_ui_styles_and_sparks)
@@ -53,6 +58,14 @@ func _run_all_tests() -> void:
 	_run_test("Goal 8: Save corruption resilience, SafeAreaHelper & release hardening", _test_goal8_release_hardening)
 	_run_test("Goal 7: Reduced Motion persistence, SafeAreaHelper & 60 FPS config", _test_goal7_reduced_motion_safe_area_and_config)
 	_run_test("Goal 9: Serpentine Maze Arrows (length, density, zero self-block & escape speed)", _test_goal9_serpentine_maze_arrows)
+	_run_test("Android Back: quit_on_go_back=false, single handler & strict priority stack", _test_android_back_navigation)
+	_run_test("InfiniteMapLayout & SaveManager infinite_level_stars", _test_infinite_map_layout_and_stars)
+	_run_test("InfiniteMap ANR & zero-size regression", _test_infinite_map_anr_and_zero_size)
+	_run_test("InfiniteMap full-rect layout & bottom Play button", _test_infinite_map_real_layout)
+	_run_test("InfiniteMap kinetic physics & velocity ring buffer", _test_infinite_map_kinetic_physics)
+	_run_test("Grids feature flag, Shapes title & hidden card subtitles", _test_grids_feature_flag_and_home_cleanup)
+	_run_test("InfiniteMap milestone banner zero-overlap geometry", _test_infinite_map_milestone_clearance)
+	_run_test("Shapes 4 random difficulties (Easy, Hard, Extreme, God)", _test_shapes_four_difficulties)
 
 	_cleanup_test_save()
 
@@ -723,6 +736,278 @@ func _test_ui_styles_and_sparks() -> void:
 	board_view.queue_free()
 
 
+func _test_arrow_tier_colors_and_blocked_flash() -> void:
+	_assert_true(
+		GameConfig.SHAPE_BOARD_BG.is_equal_approx(Color("#FAFAFA")),
+		"Shapes board uses a crisp white canvas"
+	)
+	_assert_true(
+		GameConfig.SHAPE_BOARD_BORDER.is_equal_approx(Color("#D8DEE9")),
+		"Shapes board uses the paper border token"
+	)
+	_assert_true(
+		GameConfig.SHAPE_ARROW_COLOR.is_equal_approx(Color("#1A202C")),
+		"Shapes arrows use dark ink"
+	)
+	_assert_true(
+		GameConfig.SHAPE_DOT_COLOR.is_equal_approx(Color("#94A3B8")),
+		"Shapes grid dots use the muted slate token"
+	)
+	_assert_eq_float(GameConfig.SHAPE_DOT_ALPHA, 0.16, "Shapes grid dots remain subtle")
+	_assert_true(
+		GameConfig.SHAPE_HINT_COLOR.is_equal_approx(Color("#2563EB")),
+		"Shapes hint uses high-contrast cobalt"
+	)
+	_assert_true(
+		GameConfig.SHAPE_BLOCKED_COLOR.is_equal_approx(Color("#DC2626")),
+		"Shapes blocked feedback uses the dark-canvas red token"
+	)
+	var monochrome_lengths: Array[int] = [2, 5, 10, 18, 30]
+	var expected_matte_colors: Array[Color] = [
+		Color("#74B3CE"),
+		Color("#76BA8E"),
+		Color("#DEC06E"),
+		Color("#DF8B4D"),
+		Color("#E06366"),
+	]
+	var matte_colors: Array[Color] = []
+	for i: int in range(monochrome_lengths.size()):
+		var cell_count: int = monochrome_lengths[i]
+		_assert_true(
+			GameConfig.get_arrow_color(cell_count, true).is_equal_approx(GameConfig.SHAPE_ARROW_COLOR),
+			"Shapes arrow length %d always uses dark ink" % cell_count
+		)
+		var matte_color: Color = GameConfig.get_arrow_color(cell_count, false)
+		matte_colors.append(matte_color)
+		_assert_true(
+			matte_color.is_equal_approx(expected_matte_colors[i]),
+			"unmasked arrow length %d keeps its existing matte tier color" % cell_count
+		)
+	for i: int in range(matte_colors.size()):
+		for j: int in range(i + 1, matte_colors.size()):
+			_assert_true(
+				not matte_colors[i].is_equal_approx(matte_colors[j]),
+				"Infinite/Grids retains five distinct matte tier colors"
+			)
+	_assert_true(
+		GameConfig.get_hint_color(true).is_equal_approx(GameConfig.SHAPE_HINT_COLOR),
+		"Shapes hint helper returns cobalt"
+	)
+	_assert_true(
+		not GameConfig.get_hint_color(true).is_equal_approx(GameConfig.SHAPE_BOARD_BG)
+		and not GameConfig.get_hint_color(true).is_equal_approx(GameConfig.SHAPE_ARROW_COLOR),
+		"Shapes hint remains visible against both paper and ink"
+	)
+	_assert_true(
+		GameConfig.get_hint_color(false).is_equal_approx(GameConfig.HINT_COLOR),
+		"unmasked-board hint remains soft white"
+	)
+	_assert_true(
+		GameConfig.get_blocked_color(true).is_equal_approx(GameConfig.SHAPE_BLOCKED_COLOR),
+		"Shapes blocked helper returns crimson"
+	)
+	_assert_true(
+		GameConfig.get_blocked_color(false).is_equal_approx(GameConfig.ERROR_COLOR),
+		"unmasked-board blocked helper remains bright red"
+	)
+
+	_assert_eq_float(GameConfig.BOARD_CELL_GAP, 0.0, "maze row and column gap is zero")
+	_assert_true(
+		GameConfig.ARROW_STROKE_RATIO >= 0.18 and GameConfig.ARROW_STROKE_RATIO <= 0.26,
+		"arrow track thickness stays in the fine-line range"
+	)
+	_assert_true(
+		GameConfig.ARROW_STROKE_RATIO < 0.50,
+		"parallel tracks retain positive clearance"
+	)
+	_assert_true(
+		GameConfig.ARROW_HEAD_REACH_RATIO < 0.48,
+		"arrowhead tip stays inside its own cell"
+	)
+	_assert_true(
+		GameConfig.ARROW_TAIL_EXTEND_RATIO + 0.5 * GameConfig.ARROW_STROKE_RATIO < 0.48,
+		"tail cap stays inside its own cell"
+	)
+	_assert_true(
+		GameConfig.ARROW_STROKE_RATIO * GameConfig.HINT_WIDTH_SCALE < 0.50,
+		"hint pulse keeps parallel tracks separated"
+	)
+	_assert_eq_float(GameConfig.GRID_DOT_ALPHA, 0.18, "regular grid dots are subtle")
+	_assert_eq_float(GameConfig.SILHOUETTE_DOT_ALPHA, 0.08, "silhouette grid dots remain ultra-faint")
+	_assert_eq_float(GameConfig.BOARD_CARD_PADDING_RATIO, 0.35, "board frame padding is centralized")
+
+	var expected_colors: Array[Color] = [
+		Color("#74B3CE"),
+		Color("#76BA8E"),
+		Color("#DEC06E"),
+		Color("#DF8B4D"),
+		Color("#E06366"),
+	]
+	var lengths: Array[int] = [2, 4, 7, 13, 23]
+	var arrows: Array[ArrowData] = []
+	for i: int in range(lengths.size()):
+		var cells: Array[Vector2i] = []
+		for x: int in range(lengths[i]):
+			cells.append(Vector2i(x, i))
+		arrows.append(ArrowData.new(i + 1, Vector2i.RIGHT, cells))
+
+	var board_view: BoardView = BoardView.new()
+	root.add_child(board_view)
+	board_view.build_board(LevelData.new(1, 24, 5, 3, arrows), Vector2(720.0, 1280.0))
+	_assert_true(not board_view.is_shape_board, "unmasked board remains in the Infinite/Grids visual theme")
+	var dark_board_style: StyleBoxFlat = board_view._get_board_style()
+	_assert_true(
+		dark_board_style.bg_color.is_equal_approx(GameConfig.BOARD_SURFACE)
+		and dark_board_style.border_color.is_equal_approx(GameConfig.BOARD_BORDER),
+		"unmasked board retains its original dark card and border"
+	)
+	var first_arrow: ArrowView = board_view._arrow_views[1]
+	var cell_size: float = board_view._cell_size
+	_assert_eq_float(
+		first_arrow._line.width,
+		cell_size * GameConfig.ARROW_STROKE_RATIO,
+		"ArrowView uses the centralized maze stroke width"
+	)
+	_assert_eq_int(
+		first_arrow._line.get_point_count(),
+		first_arrow.cells.size() + 3,
+		"ArrowView preallocates line points including the tail elbow"
+	)
+	_assert_true(
+		first_arrow._line.get_point_position(0).is_equal_approx(
+			Vector2((0.5 - GameConfig.ARROW_TAIL_EXTEND_RATIO) * cell_size, 0.5 * cell_size)
+		),
+		"tail extends backward along the first segment"
+	)
+	var line_end: Vector2 = first_arrow._line.get_point_position(
+		first_arrow._line.get_point_count() - 1
+	)
+	var expected_base_x: float = (
+		1.5 + GameConfig.ARROW_HEAD_REACH_RATIO - GameConfig.ARROW_HEAD_LENGTH_RATIO
+	) * cell_size
+	_assert_true(
+		line_end.is_equal_approx(Vector2(expected_base_x, 0.5 * cell_size)),
+		"shaft terminates at the arrowhead base"
+	)
+	_assert_eq_int(first_arrow._head.polygon.size(), 3, "arrowhead is a crisp triangle")
+	_assert_eq_float(
+		first_arrow._head.polygon[0].x,
+		GameConfig.ARROW_HEAD_REACH_RATIO * cell_size,
+		"arrowhead tip uses the configured reach"
+	)
+	_assert_eq_float(
+		first_arrow._head.polygon[1].x,
+		(GameConfig.ARROW_HEAD_REACH_RATIO - GameConfig.ARROW_HEAD_LENGTH_RATIO) * cell_size,
+		"arrowhead base meets the shaft endpoint"
+	)
+	_assert_eq_float(
+		first_arrow._head.polygon[1].y,
+		-GameConfig.ARROW_HEAD_WIDTH_RATIO * cell_size * 0.5,
+		"arrowhead base width uses its configured ratio"
+	)
+	var second_arrow: ArrowView = board_view._arrow_views[2]
+	_assert_eq_float(
+		second_arrow._line.get_point_position(0).y - first_arrow._line.get_point_position(0).y,
+		cell_size,
+		"parallel arrow rows use a gapless cell stride"
+	)
+	for i: int in range(lengths.size()):
+		_assert_true(
+			GameConfig.get_arrow_tier_color(lengths[i]).is_equal_approx(expected_colors[i]),
+			"length %d maps to its specified matte tier color" % lengths[i]
+		)
+		var arrow_view: ArrowView = board_view._arrow_views[i + 1]
+		_assert_true(
+			arrow_view.get_base_color().is_equal_approx(expected_colors[i]),
+			"BoardView assigns the tier color for length %d" % lengths[i]
+		)
+
+	_assert_true(GameConfig.ERROR_COLOR.is_equal_approx(Color("#FF3B3B")), "blocked color is high-contrast red")
+	_assert_true(
+		GameConfig.BLOCKED_IMPACT_COLOR.is_equal_approx(Color("#FFE4E4")),
+		"blocked impact starts at pale red peak"
+	)
+	_assert_true(GameConfig.HINT_COLOR.is_equal_approx(Color("#F8FAFC")), "hint color is near-white")
+
+	board_view.play_arrow_bump(1)
+	var bumped_view: ArrowView = board_view._arrow_views[1]
+	_assert_true(
+		bumped_view._line.default_color.is_equal_approx(Color("#FFE4E4")),
+		"blocked bump starts with the impact peak"
+	)
+	_assert_true(
+		bumped_view._head.color.is_equal_approx(Color("#FFE4E4")),
+		"blocked arrow head starts with the impact peak"
+	)
+	board_view.clear_board()
+	root.remove_child(board_view)
+	board_view.queue_free()
+
+	var shape_mask: PackedByteArray = PackedByteArray()
+	shape_mask.resize(25)
+	shape_mask.fill(1)
+	var shape_arrows: Array[ArrowData] = [
+		ArrowData.new(1, Vector2i.RIGHT, [Vector2i(1, 1), Vector2i(2, 1)])
+	]
+	var shape_level: LevelData = LevelData.new(
+		1,
+		5,
+		5,
+		3,
+		shape_arrows,
+		shape_mask,
+		"shape",
+		"heart"
+	)
+	var shape_view: BoardView = BoardView.new()
+	root.add_child(shape_view)
+	shape_view.build_board(shape_level, Vector2(720.0, 1280.0))
+	_assert_true(shape_view.is_shape_board, "a nonempty active mask selects the Shapes visual theme")
+	var shape_arrow_view: ArrowView = shape_view._arrow_views[1]
+	_assert_true(
+		shape_arrow_view.get_base_color().is_equal_approx(GameConfig.SHAPE_ARROW_COLOR),
+		"masked arrows render in uniform dark ink"
+	)
+	var shape_board_style: StyleBoxFlat = shape_view._get_board_style()
+	_assert_true(
+		shape_board_style.bg_color.is_equal_approx(GameConfig.SHAPE_BOARD_BG),
+		"masked board card uses the white paper surface"
+	)
+	_assert_true(
+		shape_board_style.border_color.is_equal_approx(GameConfig.SHAPE_BOARD_BORDER),
+		"masked board card uses the paper border"
+	)
+	shape_view.show_hint(1, true)
+	_assert_true(
+		shape_arrow_view._line.default_color.is_equal_approx(GameConfig.SHAPE_HINT_COLOR),
+		"masked arrow hint is visible cobalt"
+	)
+	shape_view.clear_hint()
+	shape_view.play_arrow_bump(1)
+	_assert_true(
+		shape_arrow_view._line.default_color.is_equal_approx(GameConfig.SHAPE_BLOCKED_COLOR),
+		"masked blocked feedback starts in crimson instead of pale red"
+	)
+	shape_view.clear_board()
+	shape_view.build_board(shape_level, Vector2(720.0, 1280.0))
+	var save_manager: Node = root.get_node_or_null("SaveManager")
+	var saved_reduced_motion: bool = false
+	if save_manager != null:
+		saved_reduced_motion = bool(save_manager.get("reduced_motion"))
+		save_manager.set("reduced_motion", false)
+	shape_view.play_arrow_escape(1)
+	var shape_sparks: EscapeSparksPool = shape_view.get_sparks_pool()
+	_assert_true(
+		shape_sparks._pool[0].color.is_equal_approx(GameConfig.SHAPE_ARROW_COLOR),
+		"masked escape sparks use the monochrome arrow ink"
+	)
+	if save_manager != null:
+		save_manager.set("reduced_motion", saved_reduced_motion)
+	shape_view.clear_board()
+	root.remove_child(shape_view)
+	shape_view.queue_free()
+
+
 func _cleanup_test_save() -> void:
 	if FileAccess.file_exists(TEST_SAVE_PATH):
 		var abs_path: String = ProjectSettings.globalize_path(TEST_SAVE_PATH)
@@ -807,6 +1092,606 @@ func _test_shape_masks_and_ring_void_passthrough() -> void:
 	_assert_eq_bool(board.can_arrow_escape(0), true, "left rim arrow escapes once opposite rim is cleared")
 
 
+func _test_shape_mask_vector_helpers() -> void:
+	var square: PackedVector2Array = PackedVector2Array([
+		Vector2(0.1, 0.1),
+		Vector2(0.9, 0.1),
+		Vector2(0.9, 0.9),
+		Vector2(0.1, 0.9),
+	])
+	_assert_true(
+		ShapeMasks.point_in_polygon(Vector2(0.5, 0.5), square),
+		"even-odd polygon test includes an interior point"
+	)
+	_assert_true(
+		not ShapeMasks.point_in_polygon(Vector2(0.95, 0.5), square),
+		"even-odd polygon test excludes an exterior point"
+	)
+	var include_polys: Array[PackedVector2Array] = [square]
+	var rasterized: PackedByteArray = ShapeMasks.rasterize_shape(4, 4, include_polys)
+	_assert_eq_int(ShapeMasks.count_active_cells(rasterized), 16, "normalized cell centers rasterize within polygon")
+
+	var with_tips: PackedByteArray = PackedByteArray([
+		1, 1, 0, 0,
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		0, 0, 0, 1,
+	])
+	var pruned: PackedByteArray = ShapeMasks.prune_isolated_cells(with_tips, 4, 4)
+	_assert_eq_int(pruned[0], 1, "degree-one tip is preserved")
+	_assert_eq_int(pruned[1], 1, "degree-one tip neighbor is preserved")
+	_assert_eq_int(pruned[15], 0, "zero-neighbor orphan is removed")
+	var orthogonal_line: PackedVector2Array = ArrowView.simplify_polyline(
+		PackedVector2Array([Vector2.ZERO, Vector2(1.0, 1.0), Vector2(1.0, 2.0)])
+	)
+	for i: int in range(1, orthogonal_line.size()):
+		var delta: Vector2 = orthogonal_line[i] - orthogonal_line[i - 1]
+		_assert_true(
+			absf(delta.x) < 0.001 or absf(delta.y) < 0.001,
+			"polyline simplification orthogonalizes diagonal inputs"
+		)
+
+
+func _test_shape_border_masks() -> void:
+		var staircase_mask: PackedByteArray = PackedByteArray()
+		staircase_mask.resize(25)
+		staircase_mask.fill(1)
+		staircase_mask[0] = 0
+		var staircase_border: PackedByteArray = LevelGenerator.compute_border_mask(
+			staircase_mask,
+			5,
+			5
+		)
+		_assert_eq_int(staircase_border.size(), 25, "8-connected border mask matches its dimensions")
+		_assert_eq_int(staircase_border[6], 1, "diagonal staircase neighbor marks the adjacent active cell as border")
+		_assert_eq_int(staircase_border[12], 0, "deep interior cell stays outside the border")
+
+		var found_shapes: Dictionary[String, bool] = {}
+		for shape: Dictionary in ShapeMasks.get_random_shape_pool():
+			var shape_id: String = str(shape["id"])
+			if shape_id != "star" and shape_id != "heart" and shape_id != "knight":
+				continue
+			var width: int = int(shape["width"])
+			var height: int = int(shape["height"])
+			var mask: PackedByteArray = shape["mask"]
+			var border: PackedByteArray = LevelGenerator.compute_border_mask(mask, width, height)
+			var has_deep_interior: bool = false
+			for cell_idx: int in range(mask.size()):
+				if mask[cell_idx] != 0 and border[cell_idx] == 0:
+					has_deep_interior = true
+					break
+			_assert_true(has_deep_interior, "%s has active deep-interior cells" % shape_id)
+			found_shapes[shape_id] = true
+		for shape_id: String in ["star", "heart", "knight"]:
+			_assert_true(found_shapes.has(shape_id), "%s border mask was checked" % shape_id)
+
+
+func _test_random_shapes_silhouette_generation() -> void:
+	var pool: Array[Dictionary] = ShapeMasks.get_random_shape_pool()
+	_assert_eq_int(pool.size(), 10, "Random Shapes pool contains 10 silhouettes")
+	var actual_ids: PackedStringArray = PackedStringArray()
+	for shape: Dictionary in pool:
+		actual_ids.append(str(shape["id"]))
+	var expected_ids: PackedStringArray = PackedStringArray([
+		"star",
+		"heart",
+		"crown",
+		"sword",
+		"lightning",
+		"rocket",
+		"shield",
+		"rook",
+		"knight",
+		"cat",
+	])
+	for expected_id: String in expected_ids:
+		_assert_true(actual_ids.has(expected_id), "Random Shapes contains '%s'" % expected_id)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 246813579
+	var previous_id: String = ""
+	for pick_idx: int in range(50):
+		var picked: Dictionary = ShapeMasks.pick_random_shape(rng, previous_id)
+		var picked_id: String = str(picked.get("id", ""))
+		_assert_true(not picked_id.is_empty(), "random picker returns a silhouette")
+		_assert_true(picked_id != previous_id, "random picker avoids the immediately previous silhouette")
+		previous_id = picked_id
+
+	var gen: LevelGenerator = LevelGenerator.new()
+	for shape: Dictionary in pool:
+		var shape_id: String = str(shape["id"])
+		var label: String = str(shape["label"])
+		var width: int = int(shape["width"])
+		var height: int = int(shape["height"])
+		var mask: PackedByteArray = shape["mask"]
+		var active_cells: int = ShapeMasks.count_active_cells(mask)
+		_assert_true(width >= 30 and width <= 36, "%s width is 30..36" % label)
+		_assert_true(height >= 30 and height <= 36, "%s height is 30..36" % label)
+		_assert_eq_int(mask.size(), width * height, "%s mask is rectangular" % label)
+		_assert_true(active_cells >= 95, "%s has at least 95 active cells" % label)
+		_assert_eq_bool(bool(shape["is_silhouette_pool"]), true, "%s is marked as a silhouette" % label)
+		var isolated_count: int = 0
+		for cell_idx: int in range(mask.size()):
+			if mask[cell_idx] != 0 and _count_mask_neighbors(
+				mask,
+				width,
+				height,
+				cell_idx % width,
+				cell_idx / width
+			) == 0:
+				isolated_count += 1
+		_assert_eq_int(isolated_count, 0, "%s has no zero-neighbor orphan cells" % label)
+
+		var components: Dictionary = _get_mask_components(mask, width, height)
+		var component_ids: PackedInt32Array = components["ids"]
+		var component_sizes: Array[int] = components["sizes"]
+		for component_size: int in component_sizes:
+			_assert_true(component_size >= 4, "%s has no tiny orphan regions" % label)
+		if shape_id == "knight" or shape_id == "rook" or shape_id == "paw":
+			_assert_true(component_sizes.size() >= 2, "%s has disconnected silhouette regions" % label)
+		if shape_id == "knight" or shape_id == "rook":
+			var pedestal_idx: int = int(floor(0.90 * float(height))) * width + int(floor(0.50 * float(width)))
+			_assert_eq_int(mask[pedestal_idx], 1, "%s pedestal is active at its lower center" % label)
+			var pedestal_component: int = component_ids[pedestal_idx]
+			var pedestal_rows: int = 0
+			for y: int in range(height):
+				var has_pedestal_cell: bool = false
+				for x: int in range(width):
+					var cell_idx: int = y * width + x
+					if component_ids[cell_idx] == pedestal_component:
+						has_pedestal_cell = true
+						break
+				if has_pedestal_cell:
+					pedestal_rows += 1
+			_assert_true(pedestal_rows >= 3, "%s disconnected pedestal spans at least 3 rows" % label)
+		if shape_id == "knight":
+			var has_concave_throat: bool = false
+			for y: int in range(int(floor(0.39 * float(height))), int(floor(0.47 * float(height)))):
+				for x: int in range(int(floor(0.10 * float(width))), int(floor(0.30 * float(width)))):
+					var overhang_idx: int = y * width + x
+					var throat_idx: int = (y + 1) * width + x
+					if mask[overhang_idx] != 0 and mask[throat_idx] == 0:
+						has_concave_throat = true
+						break
+				if has_concave_throat:
+					break
+			_assert_true(has_concave_throat, "knight snout overhangs its empty concave throat")
+		if shape_id == "cat":
+			var left_cells: int = 0
+			var right_cells: int = 0
+			for y: int in range(height):
+				for x: int in range(width):
+					if mask[y * width + x] == 0:
+						continue
+					if x < width / 2:
+						left_cells += 1
+					else:
+						right_cells += 1
+			_assert_eq_int(left_cells, right_cells, "cat mask has balanced left/right active cells")
+			var left_eye_idx: int = int(floor(0.46 * float(height))) * width + int(floor(0.34 * float(width)))
+			var right_eye_idx: int = int(floor(0.46 * float(height))) * width + int(floor(0.66 * float(width)))
+			_assert_eq_int(mask[left_eye_idx], 0, "cat left eye center is a void")
+			_assert_eq_int(mask[right_eye_idx], 0, "cat right eye center is a void")
+
+		var started_ms: int = Time.get_ticks_msec()
+		var level: LevelData = gen.generate_random_shape_level(shape_id, width, height, mask, 1)
+		var duration_ms: int = Time.get_ticks_msec() - started_ms
+		var duplicate_level: LevelData = gen.generate_random_shape_level(shape_id, width, height, mask, 1)
+		_assert_eq_bool(level.mode == "random_shapes", true, "%s generation preserves its mode" % label)
+		_assert_eq_bool(level.shape_id == shape_id, true, "%s generation preserves its ID" % label)
+		_assert_true(not level.arrows.is_empty(), "%s generated board contains arrows" % label)
+		_assert_eq_bool(_serialize_arrows(level.arrows) == _serialize_arrows(duplicate_level.arrows), true, "%s generation is deterministic" % label)
+		var border_coverage: float = _assert_masked_border_generation(
+			level,
+			mask,
+			"%s seed 1" % label
+		)
+
+		var covered_components: PackedByteArray = PackedByteArray()
+		covered_components.resize(component_sizes.size())
+		covered_components.fill(0)
+		var occupied: PackedByteArray = PackedByteArray()
+		occupied.resize(width * height)
+		occupied.fill(0)
+		var short_count: int = 0
+		var medium_count: int = 0
+		var very_short_count: int = 0
+		var long_count: int = 0
+		var very_long_count: int = 0
+		var large_cells: int = 0
+		var filled_cells: int = 0
+		var arrow_head_cells: PackedByteArray = PackedByteArray()
+		arrow_head_cells.resize(width * height)
+		arrow_head_cells.fill(0)
+		var board: BoardState = BoardState.new()
+		board.load_level(level)
+		for arrow: ArrowData in level.arrows:
+			_assert_arrow_polyline_orthogonal(arrow, "%s arrow %d" % [label, arrow.id])
+			_assert_true(arrow.cells.size() >= 2, "%s arrows have at least two cells" % label)
+			for cell: Vector2i in arrow.cells:
+				var cell_is_in_bounds: bool = (
+					cell.x >= 0
+					and cell.y >= 0
+					and cell.x < width
+					and cell.y < height
+				)
+				_assert_eq_bool(cell_is_in_bounds, true, "%s arrow cell is in bounds" % label)
+				if not cell_is_in_bounds:
+					continue
+				var cell_idx: int = cell.y * width + cell.x
+				_assert_eq_int(mask[cell_idx], 1, "%s arrow cell remains on the active mask" % label)
+				_assert_eq_int(occupied[cell_idx], 0, "%s arrow placement has no overlap" % label)
+				occupied[cell_idx] = 1
+				filled_cells += 1
+				var component_id: int = component_ids[cell_idx]
+				if component_id >= 0:
+					covered_components[component_id] = 1
+			if not arrow.cells.is_empty():
+				var head_cell: Vector2i = arrow.cells[arrow.cells.size() - 1]
+				arrow_head_cells[head_cell.y * width + head_cell.x] = 1
+			var tier: int = LevelGenerator.classify_length_tier(arrow.cells.size(), true)
+			_assert_true(tier >= 0, "%s arrow length belongs to one of the five tiers" % label)
+			match tier:
+				LevelGenerator.LengthTier.VERY_SHORT:
+					very_short_count += 1
+				LevelGenerator.LengthTier.SHORT:
+					short_count += 1
+				LevelGenerator.LengthTier.MEDIUM:
+					medium_count += 1
+				LevelGenerator.LengthTier.LONG:
+					long_count += 1
+					large_cells += arrow.cells.size()
+				LevelGenerator.LengthTier.VERY_LONG:
+					very_long_count += 1
+					large_cells += arrow.cells.size()
+		for component_idx: int in range(covered_components.size()):
+			_assert_eq_int(covered_components[component_idx], 1, "%s island %d contains an arrow" % [label, component_idx])
+		if shape_id == "star":
+			var top_tip_idx: int = -1
+			var top_tip_y: int = height
+			var min_active_x: int = width
+			var max_active_x: int = -1
+			var left_cells: int = 0
+			var right_cells: int = 0
+			for y: int in range(height):
+				for x: int in range(width):
+					var cell_idx: int = y * width + x
+					if mask[cell_idx] == 0:
+						continue
+					if x < width / 2:
+						left_cells += 1
+					elif x >= width / 2:
+						right_cells += 1
+					min_active_x = mini(min_active_x, x)
+					max_active_x = maxi(max_active_x, x)
+					if y < top_tip_y:
+						top_tip_y = y
+						top_tip_idx = cell_idx
+			_assert_eq_int(left_cells, right_cells, "star mask has balanced left/right active cells")
+			_assert_true(top_tip_idx >= 0, "star has an active top tip")
+			if top_tip_idx >= 0:
+				_assert_eq_int(occupied[top_tip_idx], 1, "star top tip is occupied by an arrow")
+				var star_view: BoardView = BoardView.new()
+				root.add_child(star_view)
+				star_view.build_board(level, Vector2(720.0, 1280.0))
+				_assert_eq_float(
+					star_view._render_min_cell.x,
+					float(min_active_x - 1),
+					"star frame starts one cell before its active bounds"
+				)
+				_assert_eq_float(
+					star_view._render_size_cells.x,
+					float(max_active_x - min_active_x + 3),
+					"star frame includes one cell of horizontal breathing room"
+				)
+				var top_cell: Vector2i = Vector2i(top_tip_idx % width, top_tip_idx / width)
+				var top_world: Vector2 = star_view.to_global(
+					(Vector2(top_cell) + Vector2(0.5, 0.5)) * star_view._cell_size
+				)
+				_assert_eq_int(
+					star_view._pick_arrow_at(top_world),
+					star_view._cell_to_arrow[top_tip_idx],
+					"cropped rendering bounds preserve exact mask hit testing"
+				)
+				star_view.clear_board()
+				root.remove_child(star_view)
+				star_view.free()
+		for tip_idx: int in range(mask.size()):
+			if mask[tip_idx] == 0:
+				continue
+			var tip_x: int = tip_idx % width
+			var tip_y: int = tip_idx / width
+			if _count_mask_neighbors(mask, width, height, tip_x, tip_y) != 1:
+				continue
+			_assert_eq_int(arrow_head_cells[tip_idx], 1, "%s sharp tip is an arrowhead" % label)
+			for arrow: ArrowData in level.arrows:
+				if arrow.cells[arrow.cells.size() - 1] != Vector2i(tip_x, tip_y):
+					continue
+				for dir: Vector2i in CARDINAL_DIRS:
+					var neck: Vector2i = Vector2i(tip_x, tip_y) - dir
+					if (
+						neck.x >= 0
+						and neck.y >= 0
+						and neck.x < width
+						and neck.y < height
+						and mask[neck.y * width + neck.x] != 0
+					):
+						_assert_eq_bool(
+							arrow.direction == dir,
+							true,
+							"%s sharp tip faces directly outward" % label
+						)
+						break
+
+		var min_tier_count: int = 2 if active_cells > 36 else 1
+		_assert_true(short_count >= min_tier_count, "%s has required SHORT arrows" % label)
+		_assert_true(medium_count >= min_tier_count, "%s has required MEDIUM arrows" % label)
+		_assert_true(float(large_cells) <= float(active_cells) * 0.42, "%s large-arrow share is capped at 42%%" % label)
+		_assert_true(
+			float(filled_cells) / float(maxi(1, active_cells)) >= 0.93,
+			"%s has at least 93%% active-cell fill" % label
+		)
+		_assert_true(duration_ms < 150, "%s generation completes in under 150 ms" % label)
+		var ordered_board: BoardState = BoardState.new()
+		ordered_board.load_level(level)
+		for arrow: ArrowData in level.arrows:
+			_assert_eq_bool(
+				ordered_board.try_remove_arrow(arrow.id),
+				true,
+				"%s arrows escape in exact peel-construction order" % label
+			)
+		_assert_eq_bool(ordered_board.is_cleared(), true, "%s exact peel order clears the board" % label)
+		var removal_count: int = 0
+		while not board.is_cleared() and removal_count < level.arrows.size():
+			var hint_id: int = board.get_hint_arrow_id()
+			_assert_true(hint_id != BoardState.EMPTY_CELL, "%s has a guaranteed escapable arrow" % label)
+			if hint_id == BoardState.EMPTY_CELL:
+				break
+			_assert_eq_bool(board.try_remove_arrow(hint_id), true, "%s hint arrow escapes" % label)
+			removal_count += 1
+		_assert_eq_bool(board.is_cleared(), true, "%s is solvable without self-blocking" % label)
+		print(
+			"[Random Shape] id=%s dims=%dx%d arrows=%d border=%.1f%% filled=%d/%d (%.1f%%) VS/S/M/L/VL=%d/%d/%d/%d/%d ms=%d"
+			% [
+				shape_id,
+				width,
+				height,
+				level.arrows.size(),
+				border_coverage * 100.0,
+				filled_cells,
+				active_cells,
+				float(filled_cells) * 100.0 / float(maxi(1, active_cells)),
+				very_short_count,
+				short_count,
+				medium_count,
+				long_count,
+				very_long_count,
+				duration_ms,
+			]
+		)
+		for seed_index: int in range(2, 6):
+			_validate_random_shape_seed(
+				gen,
+				shape_id,
+				label,
+				width,
+				height,
+				mask,
+				component_ids,
+				component_sizes.size(),
+				active_cells,
+				seed_index
+			)
+
+
+func _assert_masked_border_generation(
+	level: LevelData,
+	mask: PackedByteArray,
+	context: String
+) -> float:
+	var border_mask: PackedByteArray = LevelGenerator.compute_border_mask(
+		mask,
+		level.width,
+		level.height
+	)
+	var border_total: int = 0
+	var border_occupied: int = 0
+	for cell_idx: int in range(border_mask.size()):
+		if border_mask[cell_idx] != 0:
+			border_total += 1
+
+	var in_initial_border_phase: bool = true
+	var initial_border_arrows: int = 0
+	var occupied: PackedByteArray = PackedByteArray()
+	occupied.resize(level.width * level.height)
+	occupied.fill(0)
+	for arrow: ArrowData in level.arrows:
+		var entirely_border: bool = true
+		for cell: Vector2i in arrow.cells:
+			if (
+				cell.x < 0
+				or cell.y < 0
+				or cell.x >= level.width
+				or cell.y >= level.height
+			):
+				entirely_border = false
+				continue
+			var cell_idx: int = cell.y * level.width + cell.x
+			occupied[cell_idx] = 1
+			if border_mask[cell_idx] == 0:
+				entirely_border = false
+		if in_initial_border_phase and entirely_border:
+			initial_border_arrows += 1
+			for cell: Vector2i in arrow.cells:
+				var cell_idx: int = cell.y * level.width + cell.x
+				_assert_eq_int(border_mask[cell_idx], 1, "%s initial phase arrow stays on border" % context)
+		else:
+			in_initial_border_phase = false
+	for cell_idx: int in range(border_mask.size()):
+		if border_mask[cell_idx] != 0 and occupied[cell_idx] != 0:
+			border_occupied += 1
+
+	var coverage: float = float(border_occupied) / float(maxi(1, border_total))
+	_assert_true(initial_border_arrows > 0, "%s begins with border-only phase arrows" % context)
+	_assert_true(
+		coverage >= 0.92,
+		"%s occupies at least 92%% of border cells (%.1f%%)" % [context, coverage * 100.0]
+	)
+	return coverage
+
+
+func _validate_random_shape_seed(
+	gen: LevelGenerator,
+	shape_id: String,
+	label: String,
+	width: int,
+	height: int,
+	mask: PackedByteArray,
+	component_ids: PackedInt32Array,
+	component_count: int,
+	active_cells: int,
+	seed_index: int
+) -> void:
+	var level: LevelData = gen.generate_random_shape_level(
+		shape_id,
+		width,
+		height,
+		mask,
+		seed_index
+	)
+	_assert_true(not level.arrows.is_empty(), "%s seed %d generates arrows" % [label, seed_index])
+	_assert_masked_border_generation(level, mask, "%s seed %d" % [label, seed_index])
+	var covered_components: PackedByteArray = PackedByteArray()
+	covered_components.resize(component_count)
+	covered_components.fill(0)
+	var occupied: PackedByteArray = PackedByteArray()
+	occupied.resize(width * height)
+	occupied.fill(0)
+	var short_count: int = 0
+	var medium_count: int = 0
+	var large_cells: int = 0
+	var filled_cells: int = 0
+	var board: BoardState = BoardState.new()
+	board.load_level(level)
+	for arrow: ArrowData in level.arrows:
+		for cell: Vector2i in arrow.cells:
+			var valid_cell: bool = (
+				cell.x >= 0
+				and cell.y >= 0
+				and cell.x < width
+				and cell.y < height
+			)
+			_assert_eq_bool(valid_cell, true, "%s seed %d cell is in bounds" % [label, seed_index])
+			if not valid_cell:
+				continue
+			var cell_idx: int = cell.y * width + cell.x
+			_assert_eq_int(mask[cell_idx], 1, "%s seed %d has no void-cell leaks" % [label, seed_index])
+			_assert_eq_int(occupied[cell_idx], 0, "%s seed %d arrows do not overlap" % [label, seed_index])
+			occupied[cell_idx] = 1
+			filled_cells += 1
+			var component_id: int = component_ids[cell_idx]
+			if component_id >= 0:
+				covered_components[component_id] = 1
+		var tier: int = LevelGenerator.classify_length_tier(arrow.cells.size(), true)
+		if tier == LevelGenerator.LengthTier.SHORT:
+			short_count += 1
+		elif tier == LevelGenerator.LengthTier.MEDIUM:
+			medium_count += 1
+		elif tier == LevelGenerator.LengthTier.LONG or tier == LevelGenerator.LengthTier.VERY_LONG:
+			large_cells += arrow.cells.size()
+	for component_idx: int in range(covered_components.size()):
+		_assert_eq_int(covered_components[component_idx], 1, "%s seed %d covers island %d" % [label, seed_index, component_idx])
+	var min_tier_count: int = 2 if active_cells > 36 else 1
+	_assert_true(short_count >= min_tier_count, "%s seed %d has required SHORT tier" % [label, seed_index])
+	_assert_true(medium_count >= min_tier_count, "%s seed %d has required MEDIUM tier" % [label, seed_index])
+	_assert_true(float(large_cells) <= float(active_cells) * 0.42, "%s seed %d large-arrow share is capped at 42%%" % [label, seed_index])
+	_assert_true(
+		float(filled_cells) / float(maxi(1, active_cells)) >= 0.93,
+		"%s seed %d reaches 93%% fill" % [label, seed_index]
+	)
+	var ordered_board: BoardState = BoardState.new()
+	ordered_board.load_level(level)
+	for arrow: ArrowData in level.arrows:
+		_assert_eq_bool(
+			ordered_board.try_remove_arrow(arrow.id),
+			true,
+			"%s seed %d escapes in peel order" % [label, seed_index]
+		)
+	_assert_eq_bool(ordered_board.is_cleared(), true, "%s seed %d exact order clears" % [label, seed_index])
+	var removals: int = 0
+	while not board.is_cleared() and removals < level.arrows.size():
+		var hint_id: int = board.get_hint_arrow_id()
+		_assert_true(hint_id != BoardState.EMPTY_CELL, "%s seed %d remains solvable" % [label, seed_index])
+		if hint_id == BoardState.EMPTY_CELL:
+			break
+		_assert_eq_bool(board.try_remove_arrow(hint_id), true, "%s seed %d escape succeeds" % [label, seed_index])
+		removals += 1
+	_assert_eq_bool(board.is_cleared(), true, "%s seed %d solves with no self-blocking" % [label, seed_index])
+
+
+func _count_mask_neighbors(
+	mask: PackedByteArray,
+	width: int,
+	height: int,
+	x: int,
+	y: int
+) -> int:
+	var count: int = 0
+	if x > 0 and mask[y * width + x - 1] != 0:
+		count += 1
+	if x + 1 < width and mask[y * width + x + 1] != 0:
+		count += 1
+	if y > 0 and mask[(y - 1) * width + x] != 0:
+		count += 1
+	if y + 1 < height and mask[(y + 1) * width + x] != 0:
+		count += 1
+	return count
+
+
+func _get_mask_components(mask: PackedByteArray, width: int, height: int) -> Dictionary:
+	var ids: PackedInt32Array = PackedInt32Array()
+	ids.resize(width * height)
+	ids.fill(-1)
+	var sizes: Array[int] = []
+	var queue: PackedInt32Array = PackedInt32Array()
+	queue.resize(width * height)
+	for start_idx: int in range(mask.size()):
+		if mask[start_idx] == 0 or ids[start_idx] != -1:
+			continue
+		var component_id: int = sizes.size()
+		var read_idx: int = 0
+		var write_idx: int = 1
+		var component_size: int = 0
+		queue[0] = start_idx
+		ids[start_idx] = component_id
+		while read_idx < write_idx:
+			var cell_idx: int = queue[read_idx]
+			read_idx += 1
+			component_size += 1
+			var cell: Vector2i = Vector2i(cell_idx % width, cell_idx / width)
+			for dir: Vector2i in CARDINAL_DIRS:
+				var next_cell: Vector2i = cell + dir
+				if next_cell.x < 0 or next_cell.y < 0 or next_cell.x >= width or next_cell.y >= height:
+					continue
+				var next_idx: int = next_cell.y * width + next_cell.x
+				if mask[next_idx] == 0 or ids[next_idx] != -1:
+					continue
+				ids[next_idx] = component_id
+				queue[write_idx] = next_idx
+				write_idx += 1
+		sizes.append(component_size)
+	return {"ids": ids, "sizes": sizes}
+
+
+func _serialize_arrows(arrows: Array[ArrowData]) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for arrow: ArrowData in arrows:
+		var cells: PackedStringArray = PackedStringArray()
+		for cell: Vector2i in arrow.cells:
+			cells.append("%d,%d" % [cell.x, cell.y])
+		parts.append("%d:%d:%s" % [arrow.id, arrow.direction.x * 2 + arrow.direction.y, ",".join(cells)])
+	return "|".join(parts)
+
+
 func _test_board_state_bitmask_and_void_open_air() -> void:
 	var heart: ShapeDefinition = BoardShapes.get_shape_by_id("heart")
 	_assert_true(heart != null, "heart shape exists for bitmask test")
@@ -886,7 +1771,9 @@ func _test_level_generator_determinism_and_solvability() -> void:
 	for shape: ShapeDefinition in BoardShapes.get_all_shapes():
 		var min_cells_required: int = int(floor(float(shape.get_playable_count()) * 0.65))
 		for idx: int in range(1, 4):
+			var shape_started_usec: int = Time.get_ticks_usec()
 			var shape_level: LevelData = gen_a.generate_shape_level(shape, idx)
+			var shape_elapsed_ms: float = float(Time.get_ticks_usec() - shape_started_usec) / 1000.0
 			_assert_eq_int(shape_level.width, 10, "shape %s #%d width 10" % [shape.id, idx])
 			_assert_eq_int(shape_level.height, 10, "shape %s #%d height 10" % [shape.id, idx])
 			var occupied_cells: int = 0
@@ -901,6 +1788,23 @@ func _test_level_generator_determinism_and_solvability() -> void:
 				occupied_cells >= min_cells_required,
 				"shape %s #%d coverage %d >= %d" % [shape.id, idx, occupied_cells, min_cells_required]
 			)
+			var border_coverage: float = _assert_masked_border_generation(
+				shape_level,
+				shape.shape_mask,
+				"shape %s #%d" % [shape.id, idx]
+			)
+			if idx == 1:
+				print(
+					"[Shape] id=%s border=%.1f%% filled=%d/%d (%.1f%%) ms=%.2f"
+					% [
+						shape.id,
+						border_coverage * 100.0,
+						occupied_cells,
+						shape.get_playable_count(),
+						float(occupied_cells) * 100.0 / float(maxi(1, shape.get_playable_count())),
+						shape_elapsed_ms,
+					]
+				)
 			_assert_eq_bool(_peel_level_solvable(shape_level), true, "shape %s #%d solvable via hints" % [shape.id, idx])
 
 
@@ -977,8 +1881,17 @@ func _test_home_view_and_masked_board() -> void:
 
 	var shapes: Array[ShapeDefinition] = BoardShapes.get_all_shapes()
 	var counts: Dictionary[String, int] = {"heart": 3, "ring": 1}
-	home_view.show_shape_picker(shapes, counts)
+	home_view.random_shapes_selected.connect(_on_random_shapes_signal_for_test)
+	home_view.show_shape_picker(shapes, counts, 7)
 	_assert_eq_int(home_view.get_shape_card_count(), 6, "Shape picker creates 6 shape cards")
+	_assert_true(home_view.get_random_shapes_card_min_height() >= 56.0, "Random Shapes card meets minimum touch height")
+	_assert_eq_bool(
+		home_view.get_random_shapes_badge_text() == (GameConfig.TEXT_BADGE_CLEARED_FMT % 7),
+		true,
+		"Random Shapes card displays its live clear count"
+	)
+	home_view.press_random_shapes_for_test()
+	_assert_eq_int(_random_shapes_signal_count, 1, "Random Shapes card emits its selection signal")
 	home_view.hide_view()
 	_assert_eq_bool(home_view.visible, false, "hide_view hides HomeView")
 	root.remove_child(home_view)
@@ -992,9 +1905,15 @@ func _test_home_view_and_masked_board() -> void:
 	board_view.build_board(level, Vector2(1080.0, 1920.0))
 	_assert_eq_bool(board_view.is_cell_playable(Vector2i(4, 0)), false, "BoardView mask keeps heart notch void")
 	_assert_eq_bool(board_view.is_cell_playable(Vector2i(3, 0)), true, "BoardView mask marks left lobe playable")
+	var void_cell_center: Vector2 = board_view.to_global(Vector2(4.5, 0.5) * board_view._cell_size)
+	_assert_eq_int(board_view._pick_arrow_at(void_cell_center), -1, "masked void tap never selects an arrow")
 	board_view.clear_board()
 	root.remove_child(board_view)
 	board_view.free()
+
+
+func _on_random_shapes_signal_for_test() -> void:
+	_random_shapes_signal_count += 1
 
 
 func _test_grid_presets_and_custom_validation() -> void:
@@ -1111,6 +2030,9 @@ func _test_level_generator_grids_and_benchmark() -> void:
 		_assert_eq_int(level.height, sz, "grid %dx%d height" % [sz, sz])
 		_assert_eq_bool(level.mode == "grid", true, "grid %dx%d mode is grid" % [sz, sz])
 		_assert_true(level.arrows.size() >= 2, "grid %dx%d generated >= 2 arrows" % [sz, sz])
+		if sz == 16:
+			for arrow: ArrowData in level.arrows:
+				_assert_arrow_polyline_orthogonal(arrow, "16x16 grid arrow %d" % arrow.id)
 
 		var t_peel_start: int = Time.get_ticks_usec()
 		var solvable: bool = _peel_level_solvable(level)
@@ -1136,6 +2058,20 @@ func _test_level_generator_grids_and_benchmark() -> void:
 	_assert_eq_int(rect_lvl.height, 20, "custom 10x20 height")
 	_assert_eq_bool(_peel_level_solvable(rect_lvl), true, "custom 10x20 is 100%% solvable via BoardState")
 	print("  [BENCH] 10x20 custom: gen=%.2f ms, arrows=%d" % [rect_ms, rect_lvl.arrows.size()])
+
+
+func _assert_arrow_polyline_orthogonal(arrow: ArrowData, label: String) -> void:
+	var points: PackedVector2Array = ArrowView.build_simplified_polyline(
+		arrow.cells,
+		arrow.direction
+	)
+	_assert_true(points.size() >= 2, "%s builds a trimmed polyline" % label)
+	for i: int in range(1, points.size()):
+		var delta: Vector2 = points[i] - points[i - 1]
+		_assert_true(
+			absf(delta.x) < 0.001 or absf(delta.y) < 0.001,
+			"%s has strictly axis-aligned segments" % label
+		)
 
 
 func _test_level_generator_length_distribution() -> void:
@@ -1642,11 +2578,14 @@ func _test_infinite_progression_and_save_migration() -> void:
 	_assert_eq_int(mgr.infinite_clears, 1, "replaying earlier level increments infinite_clears")
 
 	mgr.record_shape_clear("heart")
+	mgr.record_shape_clear("random")
 	mgr.record_grid_clear("16x16")
+	_assert_eq_int(mgr.current_level, 10, "random shape clear does not change Infinite progression")
 
 	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
 	reloaded.load_save()
 	_assert_eq_int(reloaded.get_shape_clear_count("heart"), 1, "record_shape_clear('heart') persists")
+	_assert_eq_int(reloaded.get_shape_clear_count("random"), 1, "record_shape_clear('random') persists")
 	_assert_eq_int(reloaded.get_grid_clear_count("16x16"), 1, "record_grid_clear('16x16') persists")
 	_assert_eq_int(reloaded.highest_level_reached, 10, "highest_level_reached persists across reload")
 
@@ -1794,3 +2733,426 @@ func _test_goal9_serpentine_maze_arrows() -> void:
 	var mega_dur: float = clampf(0.24 + sqrt(140.0) * GameConfig.ESCAPE_STEP_DURATION, GameConfig.ESCAPE_MIN_DURATION, GameConfig.ESCAPE_MAX_DURATION)
 	_assert_true(short_dur >= 0.28 and short_dur <= 0.48, "short arrow escape duration in [0.28, 0.48]")
 	_assert_true(mega_dur >= 0.28 and mega_dur <= 0.48, "75-cell mega arrow escape duration in [0.28, 0.48]")
+
+
+func _collect_gd_files(dir_path: String, out_files: Array[String]) -> void:
+	var dir: DirAccess = DirAccess.open(dir_path)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var entry: String = dir.get_next()
+	while not entry.is_empty():
+		if not entry.begins_with("."):
+			var full_path: String = "%s/%s" % [dir_path, entry]
+			if dir.current_is_dir():
+				_collect_gd_files(full_path, out_files)
+			elif entry.ends_with(".gd"):
+				out_files.append(full_path)
+		entry = dir.get_next()
+	dir.list_dir_end()
+
+
+func _test_android_back_navigation() -> void:
+	# 1. project.godot explicitly disables quit_on_go_back
+	var cfg: ConfigFile = ConfigFile.new()
+	_assert_eq_int(cfg.load("res://project.godot"), OK, "project.godot loads for Back check")
+	_assert_eq_bool(
+		bool(cfg.get_value("application", "config/quit_on_go_back", true)),
+		false,
+		"project.godot sets application/config/quit_on_go_back=false"
+	)
+
+	# 2. Exactly 1 script in src/ handles NOTIFICATION_WM_GO_BACK_REQUEST
+	var src_files: Array[String] = []
+	_collect_gd_files("res://src", src_files)
+	var go_back_handlers: Array[String] = []
+	for path: String in src_files:
+		var text: String = FileAccess.get_file_as_string(path)
+		if text.contains("NOTIFICATION_WM_GO_BACK_REQUEST"):
+			go_back_handlers.append(path)
+	_assert_eq_int(go_back_handlers.size(), 1, "exactly 1 script in src/ handles NOTIFICATION_WM_GO_BACK_REQUEST")
+	if not go_back_handlers.is_empty():
+		_assert_eq_bool(
+			go_back_handlers[0] == "res://src/features/game/game_controller.gd",
+			true,
+			"GameController is the sole NOTIFICATION_WM_GO_BACK_REQUEST handler"
+		)
+
+	# 3. Strict top-down Back priority stack
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(true, true, true, true, true, true, true, true),
+		BackNavigation.BackAction.CLOSE_QUIT_POPUP,
+		"priority 1: QuitPopup closes first"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, true, true, true, true, true, true, true),
+		BackNavigation.BackAction.CLOSE_SETTINGS_MODAL,
+		"priority 2: Settings modal closes"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, false, true, true, true, true, true, true),
+		BackNavigation.BackAction.CLOSE_LEVELS_MODAL,
+		"priority 3: Levels modal closes"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, false, false, true, true, true, true, true),
+		BackNavigation.BackAction.DISMISS_RESULT_POPUP_TO_ORIGIN,
+		"priority 4: Result popup returns to origin"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, false, false, false, true, true, true, true),
+		BackNavigation.BackAction.CANCEL_GENERATION_TO_ORIGIN,
+		"priority 5: Generating overlay cancels to origin"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, false, false, false, false, true, true, true),
+		BackNavigation.BackAction.RETURN_GAMEPLAY_TO_ORIGIN,
+		"priority 6: Gameplay returns to origin"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, false, false, false, false, false, true, true),
+		BackNavigation.BackAction.RETURN_SUBMENU_TO_HOME,
+		"priority 7: Submenu returns to Home"
+	)
+	_assert_eq_int(
+		BackNavigation.resolve_back_action(false, false, false, false, false, false, false, true),
+		BackNavigation.BackAction.OPEN_QUIT_POPUP,
+		"priority 8: Home opens QuitPopup (never direct quit)"
+	)
+
+
+func _test_infinite_map_layout_and_stars() -> void:
+	var w: float = 720.0
+	var step: float = 128.0
+	var top_pad: float = 130.0
+	var bot_pad: float = 160.0
+	var total: int = InfiniteMapLayout.get_display_level_count(85)
+	_assert_eq_int(total, 100, "display count adds 15 lookahead levels")
+	_assert_eq_int(InfiniteMapLayout.get_display_level_count(1), 20, "display count minimum is 20")
+
+	var prev_y: float = INF
+	for lvl: int in range(1, total + 1):
+		var pos: Vector2 = InfiniteMapLayout.get_node_position(lvl, total, w, step, top_pad, bot_pad)
+		_assert_true(pos.y < prev_y, "level %d y strictly decreases (climbs upward)" % lvl)
+		if lvl > 1:
+			_assert_true(prev_y - pos.y >= step - 0.5, "level %d keeps vertical spacing" % lvl)
+		_assert_true(pos.x >= 0.15 * w and pos.x <= 0.85 * w, "level %d x within safe horizontal band" % lvl)
+		var hit: int = InfiniteMapLayout.hit_test_level(pos, total, w, step, top_pad, bot_pad, 48.0)
+		_assert_eq_int(hit, lvl, "hit_test_level hits exact center of level %d" % lvl)
+		prev_y = pos.y
+
+	var miss: int = InfiniteMapLayout.hit_test_level(Vector2(10.0, 10.0), total, w, step, top_pad, bot_pad, 48.0)
+	_assert_eq_int(miss, 0, "hit_test_level returns 0 in empty space")
+
+	_assert_eq_string_or_val(InfiniteMapLayout.get_tier_milestone_label(1), "5×5 · Ignition", "milestone L1")
+	_assert_eq_string_or_val(InfiniteMapLayout.get_tier_milestone_label(4), "6×6 · Orbit", "milestone L4")
+	_assert_eq_string_or_val(InfiniteMapLayout.get_tier_milestone_label(9), "7×7 · Nebula", "milestone L9")
+	_assert_eq_string_or_val(InfiniteMapLayout.get_tier_milestone_label(16), "8×8 · Deep Space", "milestone L16")
+	_assert_eq_string_or_val(InfiniteMapLayout.get_tier_milestone_label(26), "9×9 · Endless", "milestone L26")
+	_assert_eq_string_or_val(InfiniteMapLayout.get_tier_milestone_label(5), "", "non-milestone empty")
+
+	# Backwards-compatible migration & best-star retention
+	_cleanup_test_save()
+	var legacy_cfg: ConfigFile = ConfigFile.new()
+	legacy_cfg.set_value("progress", "current_level", 5)
+	legacy_cfg.save(TEST_SAVE_PATH)
+
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	_assert_eq_int(mgr.get_infinite_level_stars(3), 0, "missing infinite_level_stars defaults to 0")
+	mgr.record_infinite_clear(3, 3)
+	mgr.record_infinite_clear(3, 1)
+	_assert_eq_int(mgr.get_infinite_level_stars(3), 3, "retains best star rating (3 over 1)")
+	mgr.free()
+
+	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	reloaded.load_save()
+	_assert_eq_int(reloaded.get_infinite_level_stars(3), 3, "infinite_level_stars persists across reload")
+	reloaded.free()
+	_cleanup_test_save()
+
+
+func _test_infinite_map_anr_and_zero_size() -> void:
+	var t0: int = Time.get_ticks_usec()
+
+	# Zero/degenerate inputs must stay finite and bounded
+	for highest: int in [1, 500]:
+		var total: int = InfiniteMapLayout.get_display_level_count(highest)
+		var ch: float = InfiniteMapLayout.get_canvas_height(total, 0.0, 130.0, 160.0)
+		_assert_true(is_finite(ch) and ch > 0.0, "canvas height finite for highest=%d" % highest)
+		var pos: Vector2 = InfiniteMapLayout.get_node_position(highest, total, 0.0, 0.0, 130.0, 160.0)
+		_assert_true(is_finite(pos.x) and is_finite(pos.y), "node position finite for zero size")
+		var hit: int = InfiniteMapLayout.hit_test_level(pos, total, 0.0, 0.0, 130.0, 160.0, 48.0)
+		_assert_eq_int(hit, highest, "hit_test safe for zero width/step")
+
+	var map_view: InfiniteMapView = InfiniteMapView.new()
+	root.add_child(map_view)
+	map_view.show_map(1, {}, false)
+	_assert_eq_bool(map_view.get_loaded_level_bounds_for_test() == Vector2i(1, 50), true, "highest=1 loads strictly page 0 (1..50)")
+	map_view.show_map(73, {}, true)
+	_assert_eq_bool(map_view.get_loaded_level_bounds_for_test() == Vector2i(51, 100), true, "highest=73 loads strictly page 1 (51..100)")
+	map_view.show_map(500, {3: 3, 250: 2}, true)
+	map_view.hide_map()
+	root.remove_child(map_view)
+	map_view.free()
+
+	# Pagination constants & exact pixel-anchor preservation across page boundaries
+	_assert_eq_int(InfiniteMapLayout.PAGE_SIZE, 50, "PAGE_SIZE is 50")
+	_assert_eq_bool(InfiniteMapLayout.get_page_bounds(0) == Vector2i(1, 50), true, "page 0 bounds 1..50")
+	_assert_eq_bool(InfiniteMapLayout.get_page_bounds(1) == Vector2i(51, 100), true, "page 1 bounds 51..100")
+
+	var pos_10: Vector2 = InfiniteMapLayout.get_node_position_in_window(10, 1, 50, 720.0)
+	var no_pag: Dictionary = InfiniteMapLayout.evaluate_pagination(pos_10.y - 400.0, 800.0, 0, 0)
+	_assert_eq_bool(bool(no_pag["changed"]), false, "viewing level 10 does not load page 1")
+
+	var pos_26_before: Vector2 = InfiniteMapLayout.get_node_position_in_window(26, 1, 50, 720.0)
+	var scroll_26_before: float = pos_26_before.y - 400.0
+	var pag_up: Dictionary = InfiniteMapLayout.evaluate_pagination(scroll_26_before, 800.0, 0, 0)
+	_assert_eq_bool(bool(pag_up["changed"]), true, "level 26 triggers page 1 prefetch")
+	_assert_eq_int(int(pag_up["start_page"]), 0, "keeps page 0 loaded")
+	_assert_eq_int(int(pag_up["end_page"]), 1, "loads page 1")
+	_assert_eq_float(float(pag_up["scroll_delta_y"]), 50.0 * InfiniteMapLayout.VERTICAL_STEP, "exact scroll_delta_y")
+	var pos_26_after: Vector2 = InfiniteMapLayout.get_node_position_in_window(26, 1, 100, 720.0)
+	var screen_y_before: float = pos_26_before.y - scroll_26_before
+	var screen_y_after: float = pos_26_after.y - (scroll_26_before + float(pag_up["scroll_delta_y"]))
+	_assert_true(absf(screen_y_before - screen_y_after) < 0.01, "on-screen pixel Y identical across pagination")
+
+	var pos_76: Vector2 = InfiniteMapLayout.get_node_position_in_window(76, 1, 100, 720.0)
+	var pag_trim: Dictionary = InfiniteMapLayout.evaluate_pagination(pos_76.y - 400.0, 800.0, 0, 1)
+	_assert_eq_bool(bool(pag_trim["changed"]), true, "level 76 loads page 2")
+	_assert_eq_int(int(pag_trim["start_page"]), 1, "trims page 0 to cap MAX_LOADED_PAGES=2")
+	_assert_eq_int(int(pag_trim["end_page"]), 2, "loads page 2")
+
+	var pos_70_down: Vector2 = InfiniteMapLayout.get_node_position_in_window(70, 51, 150, 720.0)
+	var pag_down: Dictionary = InfiniteMapLayout.evaluate_pagination(pos_70_down.y - 400.0, 800.0, 1, 2)
+	_assert_eq_bool(bool(pag_down["changed"]), true, "scrolling down into page 1 reloads page 0")
+	_assert_eq_int(int(pag_down["start_page"]), 0, "reloads page 0")
+	_assert_eq_int(int(pag_down["end_page"]), 1, "trims page 2")
+
+	var elapsed_ms: float = float(Time.get_ticks_usec() - t0) / 1000.0
+	_assert_true(elapsed_ms < 100.0, "InfiniteMap open/resize/cull completes in < 100 ms (got %.2f ms)" % elapsed_ms)
+
+
+func _test_infinite_map_real_layout() -> void:
+	var host: Control = Control.new()
+	host.size = Vector2(1080.0, 2400.0)
+	root.add_child(host)
+
+	var map_view: InfiniteMapView = InfiniteMapView.new()
+	host.add_child(map_view)
+	map_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	map_view.open_for_frontier(2)
+
+	# Trigger container layout pass in headless tree
+	var canvas: InfiniteMapView._InfiniteMapCanvas = map_view._canvas
+	canvas.size = Vector2(1080.0, 2200.0)
+	canvas._on_canvas_resized()
+	var play_btn: Button = map_view._play_frontier_btn
+	var back_btn: Button = map_view._back_btn
+	var best_pill: Control = map_view._best_pill_label.get_parent() as Control
+	var bounds: Vector2i = map_view.get_loaded_level_bounds_for_test()
+	var vis: Vector2i = InfiniteMapLayout.get_visible_level_range(
+		canvas._scroll_y,
+		canvas.size.y,
+		bounds.x,
+		bounds.y
+	)
+	_assert_true(vis.x <= 1 and vis.y >= 2, "visible range includes levels 1 and 2")
+	var pos_2: Vector2 = InfiniteMapLayout.get_node_position_in_window(2, bounds.x, bounds.y, canvas.size.x)
+	var screen_y_2: float = pos_2.y - canvas._scroll_y
+	_assert_true(
+		screen_y_2 >= 0.0 and screen_y_2 <= canvas.size.y,
+		"Level 2 screen Y (%.1f) visible inside viewport" % screen_y_2
+	)
+	_assert_true(play_btn != null, "Play Level button exists")
+	_assert_true(back_btn != null, "Back button exists")
+	_assert_true(best_pill != null, "Best pill exists")
+	_assert_eq_string_or_val(play_btn.text, "Play Level 2", "Play button shows frontier level 2")
+
+	host.remove_child(map_view)
+	map_view.free()
+	root.remove_child(host)
+	host.free()
+
+
+func _test_infinite_map_kinetic_physics() -> void:
+	# 1. Exponential inertia decay converges monotonically to 0.0 within 2.5s
+	for dt: float in [1.0 / 60.0, 1.0 / 30.0]:
+		var vel: float = 2400.0
+		var steps: int = int(ceil(2.5 / dt))
+		var prev_vel: float = vel
+		for _i: int in range(steps):
+			vel *= exp(-InfiniteMapView.INERTIA_DECAY_RATE * dt)
+			_assert_true(is_finite(vel) and vel >= 0.0 and vel <= prev_vel, "inertia decays monotonically")
+			prev_vel = vel
+			if absf(vel) < InfiniteMapView.MIN_COAST_VELOCITY:
+				vel = 0.0
+				break
+		_assert_eq_float(vel, 0.0, "inertia converges to 0.0 within 2.5s (dt=%.4f)" % dt)
+
+	# 2. Rolling-window velocity estimator (steady drag vs stale pause)
+	var map_view: InfiniteMapView = InfiniteMapView.new()
+	root.add_child(map_view)
+	var canvas: InfiniteMapView._InfiniteMapCanvas = map_view._canvas
+	canvas.record_drag_sample(-20.0, 1.00)
+	canvas.record_drag_sample(-20.0, 1.02)
+	canvas.record_drag_sample(-20.0, 1.04)
+	var v_steady: float = canvas.compute_release_velocity(1.05)
+	_assert_true(v_steady > 500.0 and v_steady <= InfiniteMapView.MAX_VELOCITY, "steady upward flick velocity positive")
+	var v_stale: float = canvas.compute_release_velocity(1.20)
+	_assert_eq_float(v_stale, 0.0, "stale pause > 0.08s returns 0.0 velocity")
+
+	root.remove_child(map_view)
+	map_view.free()
+
+
+func _collect_visible_labels(node: Node, out_labels: Array[Label]) -> void:
+	if node is CanvasItem and not (node as CanvasItem).visible:
+		return
+	if node is Label:
+		out_labels.append(node as Label)
+	for child: Node in node.get_children():
+		_collect_visible_labels(child, out_labels)
+
+
+func _test_grids_feature_flag_and_home_cleanup() -> void:
+	_assert_eq_bool(GameConfig.ENABLE_GRIDS_MODE, false, "ENABLE_GRIDS_MODE is false")
+	_assert_eq_bool(GameConfig.TEXT_RANDOM_SHAPES.contains("Random"), false, "TEXT_RANDOM_SHAPES has no 'Random'")
+	_assert_eq_bool(GameConfig.TEXT_RANDOM_SHAPE_HUD_FMT.contains("Random"), false, "HUD format has no 'Random'")
+
+	var home: HomeView = HomeView.new()
+	root.add_child(home)
+	home.show_home(3, 5, 2)
+	_assert_eq_bool(home._grids_btn.visible, false, "Grids card is hidden when ENABLE_GRIDS_MODE=false")
+	_assert_eq_bool(home._infinite_btn.visible, true, "Infinite card is visible")
+	_assert_eq_bool(home._shapes_btn.visible, true, "Shapes card is visible")
+	_assert_eq_bool(home._infinite_sub_label.visible, false, "Infinite card subtitle is hidden")
+	_assert_eq_bool(home._shapes_sub_label.visible, false, "Shapes card subtitle is hidden")
+
+	var visible_labels: Array[Label] = []
+	_collect_visible_labels(home, visible_labels)
+	for lbl: Label in visible_labels:
+		_assert_eq_bool(lbl.text.contains("Random Shapes"), false, "no visible 'Random Shapes' label")
+		_assert_eq_bool(lbl.text.contains("Random ·"), false, "no visible 'Random ·' label")
+
+	root.remove_child(home)
+	home.free()
+
+
+func _test_infinite_map_milestone_clearance() -> void:
+	var star_bottom_offset: float = 19.5 # star_y offset (13.0) + outer_r (6.5)
+	var radius: float = InfiniteMapView.NODE_RADIUS
+	var half_banner: float = 14.0
+	for m: int in [1, 4, 9, 16, 26]:
+		var node_m: Vector2 = InfiniteMapLayout.get_node_position_in_window(m, 1, 50, 720.0)
+		var banner_y: float = InfiniteMapLayout.get_milestone_banner_y(m, 1, 50)
+		var gap_above: float = (banner_y - half_banner) - (node_m.y + radius + star_bottom_offset)
+		_assert_true(
+			gap_above >= 16.0,
+			"milestone %d banner top clears level stars by %.1f px (>= 16)" % [m, gap_above]
+		)
+		if m > 1:
+			var node_prev: Vector2 = InfiniteMapLayout.get_node_position_in_window(m - 1, 1, 50, 720.0)
+			var gap_below: float = (node_prev.y - radius) - (banner_y + half_banner)
+			_assert_true(
+				gap_below >= 20.0,
+				"milestone %d banner bottom clears level %d circle by %.1f px (>= 20)" % [m, m - 1, gap_below]
+			)
+
+	# Hit-test across milestone gaps
+	for lvl: int in range(1, 31):
+		var pos: Vector2 = InfiniteMapLayout.get_node_position_in_window(lvl, 1, 50, 720.0)
+		_assert_eq_int(
+			InfiniteMapLayout.hit_test_level_in_window(pos, 1, 50, 720.0, InfiniteMapView.HIT_RADIUS),
+			lvl,
+			"hit_test exact center across milestone gaps for L%d" % lvl
+		)
+
+
+func _test_shapes_four_difficulties() -> void:
+	var diffs: Array[int] = GameConfig.get_all_shape_difficulties()
+	_assert_eq_int(diffs.size(), 4, "4 ShapeDifficulty tiers defined")
+
+	var prev_scale: float = 0.0
+	for d: int in diffs:
+		var spec: Dictionary = GameConfig.get_shape_difficulty_spec(d)
+		var sc: float = float(spec["scale"])
+		_assert_true(sc > prev_scale, "difficulty %s scale strictly ascending" % str(spec["label"]))
+		prev_scale = sc
+
+	# 100 deterministic rolls hit all 4 difficulties and never repeat silhouette back-to-back
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 424242
+	var seen_diffs: Dictionary[String, bool] = {}
+	var last_id: String = ""
+	for _i: int in range(100):
+		var ch: Dictionary = ShapeMasks.pick_random_shape_challenge(rng, last_id)
+		var cid: String = str(ch["id"])
+		_assert_true(cid != last_id, "never repeats silhouette back-to-back")
+		last_id = cid
+		seen_diffs[str(ch["difficulty_id"])] = true
+		_assert_true(int(ch["width"]) >= 20 and int(ch["width"]) <= 62, "scaled width in [20, 62]")
+		_assert_true(int(ch["height"]) >= 20 and int(ch["height"]) <= 62, "scaled height in [20, 62]")
+
+	for d_key: String in ["easy", "hard", "extreme", "god"]:
+		_assert_true(seen_diffs.has(d_key), "100 rolls cover difficulty '%s'" % d_key)
+
+	# Full 10 shapes x 4 difficulties generation matrix (40 boards)
+	var gen: LevelGenerator = LevelGenerator.new()
+	var pool: Array[Dictionary] = ShapeMasks.get_random_shape_pool()
+	for d: int in diffs:
+		var spec: Dictionary = GameConfig.get_shape_difficulty_spec(d)
+		var min_fill: float = 1.0
+		var sum_fill: float = 0.0
+		var sum_arrows: float = 0.0
+		var max_ms: float = 0.0
+		for entry: Dictionary in pool:
+			var sid: String = str(entry["id"])
+			var s_info: Dictionary = ShapeMasks.get_shape_for_difficulty(sid, d)
+			var w: int = int(s_info["width"])
+			var h: int = int(s_info["height"])
+			var mask: PackedByteArray = s_info["mask"]
+			var active_cells: int = ShapeMasks.count_active_cells(mask)
+			var t0: int = Time.get_ticks_usec()
+			var lvl: LevelData = gen.generate_random_shape_level(sid, w, h, mask, 1, d)
+			var ms: float = float(Time.get_ticks_usec() - t0) / 1000.0
+			if ms > max_ms:
+				max_ms = ms
+			var filled: int = 0
+			for arrow: ArrowData in lvl.arrows:
+				filled += arrow.cells.size()
+				if d == GameConfig.ShapeDifficulty.EASY:
+					_assert_true(
+						arrow.cells.size() < LevelGenerator.VERY_LONG_MIN_LENGTH,
+						"Easy %s produces 0 VERY_LONG arrows" % sid
+					)
+				for c: Vector2i in arrow.cells:
+					_assert_eq_int(mask[c.y * w + c.x], 1, "%s/%s no void leak" % [sid, str(spec["id"])])
+			var fill_ratio: float = float(filled) / float(maxi(1, active_cells))
+			if fill_ratio < min_fill:
+				min_fill = fill_ratio
+			sum_fill += fill_ratio
+			sum_arrows += float(lvl.arrows.size())
+			_assert_true(fill_ratio >= 0.90, "%s/%s fill %.1f%% >= 90%%" % [sid, str(spec["id"]), fill_ratio * 100.0])
+			_assert_eq_bool(_peel_level_solvable(lvl), true, "%s/%s solvable" % [sid, str(spec["id"])])
+
+		print(
+			"  [SHAPES-%s] min_fill=%.1f%% avg_fill=%.1f%% avg_arrows=%.1f max_ms=%.1f"
+			% [str(spec["label"]).to_upper(), min_fill * 100.0, (sum_fill / float(pool.size())) * 100.0, sum_arrows / float(pool.size()), max_ms]
+		)
+
+	# SaveManager backwards-compatible shape_difficulty_clears migration
+	_cleanup_test_save()
+	var legacy: ConfigFile = ConfigFile.new()
+	legacy.set_value("progress", "current_level", 2)
+	legacy.save(TEST_SAVE_PATH)
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	_assert_eq_int(mgr.get_shape_difficulty_clear_count("god"), 0, "missing shape_difficulty_clears defaults to 0")
+	mgr.record_shape_difficulty_clear("god")
+	mgr.free()
+	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	reloaded.load_save()
+	_assert_eq_int(reloaded.get_shape_difficulty_clear_count("god"), 1, "shape_difficulty_clears persists")
+	reloaded.free()
+	_cleanup_test_save()

@@ -15,11 +15,13 @@ var highest_unlocked_level: int = 1
 var highest_level_reached: int = 1
 var infinite_clears: int = 0
 var best_hearts: Dictionary[int, int] = {}
+var infinite_level_stars: Dictionary[int, int] = {}
 
 var shape_level_by_id: Dictionary[String, int] = {}
 var shape_cleared_count_by_id: Dictionary[String, int] = {}
 var shapes_cleared: Dictionary[String, int] = {}
 var shape_best_hearts_by_id: Dictionary[String, int] = {}
+var shape_difficulty_clears: Dictionary[String, int] = {}
 var grids_cleared: Dictionary[String, int] = {}
 
 var sound_enabled: bool = true
@@ -113,6 +115,17 @@ func load_save(p_path: String = "") -> void:
 			if raw_val is int or raw_val is float:
 				best_hearts[level_num] = maxi(0, int(raw_val))
 
+	var raw_stars: Variant = config.get_value(SECTION_PROGRESS, "infinite_level_stars", {})
+	if raw_stars is Dictionary:
+		var stars_dict: Dictionary = raw_stars
+		for raw_key: Variant in stars_dict.keys():
+			var level_num: int = _parse_int_key(raw_key)
+			if level_num < 1:
+				continue
+			var raw_val: Variant = stars_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				infinite_level_stars[level_num] = clampi(int(raw_val), 1, 3)
+
 	var raw_shape_levels: Variant = config.get_value(SECTION_SHAPES, "shape_level_by_id", {})
 	if raw_shape_levels is Dictionary:
 		var level_dict: Dictionary = raw_shape_levels
@@ -172,6 +185,17 @@ func load_save(p_path: String = "") -> void:
 			if raw_val is int or raw_val is float:
 				shape_best_hearts_by_id[shape_key] = maxi(0, int(raw_val))
 
+	var raw_diff_clears: Variant = config.get_value(SECTION_SHAPES, "shape_difficulty_clears", {})
+	if raw_diff_clears is Dictionary:
+		var dc_dict: Dictionary = raw_diff_clears
+		for raw_key: Variant in dc_dict.keys():
+			var diff_key: String = str(raw_key).strip_edges()
+			if diff_key.is_empty():
+				continue
+			var raw_val: Variant = dc_dict[raw_key]
+			if raw_val is int or raw_val is float:
+				shape_difficulty_clears[diff_key] = maxi(0, int(raw_val))
+
 	var raw_sound: Variant = config.get_value(SECTION_SETTINGS, "sound_enabled", true)
 	if raw_sound is bool:
 		sound_enabled = raw_sound
@@ -200,6 +224,11 @@ func save(p_path: String = "") -> void:
 		serialized_hearts[level_num] = best_hearts[level_num]
 	config.set_value(SECTION_PROGRESS, "best_hearts", serialized_hearts)
 
+	var serialized_stars: Dictionary = {}
+	for level_num: int in infinite_level_stars:
+		serialized_stars[str(level_num)] = infinite_level_stars[level_num]
+	config.set_value(SECTION_PROGRESS, "infinite_level_stars", serialized_stars)
+
 	var serialized_shape_levels: Dictionary = {}
 	for shape_key: String in shape_level_by_id:
 		serialized_shape_levels[shape_key] = shape_level_by_id[shape_key]
@@ -220,6 +249,11 @@ func save(p_path: String = "") -> void:
 	for shape_key: String in shape_best_hearts_by_id:
 		serialized_shape_hearts[shape_key] = shape_best_hearts_by_id[shape_key]
 	config.set_value(SECTION_SHAPES, "shape_best_hearts_by_id", serialized_shape_hearts)
+
+	var serialized_diff_clears: Dictionary = {}
+	for diff_key: String in shape_difficulty_clears:
+		serialized_diff_clears[diff_key] = shape_difficulty_clears[diff_key]
+	config.set_value(SECTION_SHAPES, "shape_difficulty_clears", serialized_diff_clears)
 
 	config.set_value(SECTION_SETTINGS, "sound_enabled", sound_enabled)
 	config.set_value(SECTION_SETTINGS, "haptics_enabled", haptics_enabled)
@@ -258,6 +292,8 @@ func record_infinite_clear(level_number: int, remaining_hearts: int = GameConfig
 	var cleared_level: int = maxi(1, level_number)
 	var hearts_left: int = clampi(remaining_hearts, 0, GameConfig.DEFAULT_HEARTS)
 	best_hearts[cleared_level] = maxi(get_best_hearts(cleared_level), hearts_left)
+	var star_rating: int = clampi(remaining_hearts, 1, 3)
+	infinite_level_stars[cleared_level] = maxi(get_infinite_level_stars(cleared_level), star_rating)
 	infinite_clears += 1
 
 	var next_level: int = cleared_level + 1
@@ -267,6 +303,12 @@ func record_infinite_clear(level_number: int, remaining_hearts: int = GameConfig
 	if is_at_frontier:
 		current_level = next_level
 	save()
+
+
+func get_infinite_level_stars(level_number: int) -> int:
+	if infinite_level_stars.has(level_number):
+		return infinite_level_stars[level_number]
+	return 0
 
 
 func record_level_clear(level: int, remaining_hearts: int, next_level: int) -> void:
@@ -339,6 +381,19 @@ func record_shape_clear(shape_id: String, remaining_hearts: int = GameConfig.DEF
 	save()
 
 
+func get_shape_difficulty_clear_count(difficulty_id: String) -> int:
+	if difficulty_id.is_empty():
+		return 0
+	return maxi(0, int(shape_difficulty_clears.get(difficulty_id, 0)))
+
+
+func record_shape_difficulty_clear(difficulty_id: String) -> void:
+	if difficulty_id.is_empty():
+		return
+	shape_difficulty_clears[difficulty_id] = get_shape_difficulty_clear_count(difficulty_id) + 1
+	save()
+
+
 func get_grid_clear_count(grid_key: String) -> int:
 	if grid_key.is_empty():
 		return 0
@@ -358,10 +413,12 @@ func reset_progress() -> void:
 	highest_level_reached = 1
 	infinite_clears = 0
 	best_hearts.clear()
+	infinite_level_stars.clear()
 	shape_level_by_id.clear()
 	shape_cleared_count_by_id.clear()
 	shapes_cleared.clear()
 	shape_best_hearts_by_id.clear()
+	shape_difficulty_clears.clear()
 	grids_cleared.clear()
 	save()
 
@@ -373,10 +430,12 @@ func _apply_defaults() -> void:
 	highest_level_reached = 1
 	infinite_clears = 0
 	best_hearts.clear()
+	infinite_level_stars.clear()
 	shape_level_by_id.clear()
 	shape_cleared_count_by_id.clear()
 	shapes_cleared.clear()
 	shape_best_hearts_by_id.clear()
+	shape_difficulty_clears.clear()
 	grids_cleared.clear()
 	sound_enabled = true
 	haptics_enabled = true
