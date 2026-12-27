@@ -1,0 +1,26 @@
+{
+  "project": "Rocket Ruin",
+  "package_id": "com.aryabytes.rocketruin",
+  "engine": "Godot 4.8",
+  "milestone": "Phase 2 Remaining (v1.0.2 -> v1.1.0)",
+  "mode": "brownfield",
+  "verification_gate": "godot --headless --path . --script tools/run_tests.gd",
+  "active_adrs": [
+    "ADR-001",
+    "ADR-002",
+    "ADR-003",
+    "ADR-004",
+    "ADR-005",
+    "ADR-006",
+    "ADR-008",
+    "ADR-009",
+    "ADR-010",
+    "ADR-011",
+    "ADR-012",
+    "ADR-013",
+    "ADR-014"
+  ],
+  "superseded_adrs": [
+    "ADR-007"
+  ]
+}

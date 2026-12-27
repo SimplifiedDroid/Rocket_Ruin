@@ -1,6 +1,6 @@
 # ROCKET RUIN — Technical Architecture
 
-> **Document status:** Active architecture reference (`v1.0.0` + Sub-Phase 2.1 implemented; Sub-Phases 2.2–2.5 planned)  
+> **Document status:** Active architecture reference (`v1.0.0` + Sub-Phases 2.1–2.3 implemented; Sub-Phases 2.4–2.5 planned)  
 > **Last updated:** 2026-12-23  
 > **Primary audience:** Godot developers and AI coding agents
 
@@ -28,8 +28,8 @@ All board rules (`src/core/`) extend `RefCounted` and contain **zero** reference
 ### 2.2 Single Authoritative Game State
 `GameController` owns `BoardState` and coordinates level progression, hearts, and UI state transitions. `BoardView` and `ArrowView` never decide whether a tap is legal or whether a level is won.
 
-### 2.3 Data-Driven Levels
-All level grids, heart counts, and piece layouts live in `data/levels/level_%03d.json`. Never hardcode level geometry inside GDScript.
+### 2.3 Deterministic Procedural Levels (`ADR-014`)
+Starting in Phase 2 (`src/core/level_generator.gd`), levels are generated deterministically at runtime from isolated seeded RNGs (`5×5` → `10×10` Infinite plus portrait `7×9` / `8×10`, and curated `10×10` `ShapeDefinition` silhouettes), and verified solvable via `BoardState` before play (superseding static `data/levels/level_%03d.json` files per `ADR-014`). Never hardcode level geometry inside GDScript.
 
 ### 2.4 Signal-Driven Upward Communication
 Views emit typed signals upward (`BoardView.arrow_tapped(arrow_id: int)`), and `GameController` commands views downward via explicit methods (`build_board`, `play_arrow_escape`, `play_arrow_bump`).
@@ -52,7 +52,7 @@ Autoloads (Phase 2+)
 Main Scene (src/features/game/main.tscn)
 └── GameController (src/features/game/game_controller.gd)
         ├── Owns: BoardState (src/core/board_state.gd)
-        │           └── Uses: LevelLoader, LevelData, ArrowData, GameConfig
+        │           └── Uses: LevelGenerator (Phase 2, ADR-014), LevelData, ArrowData, GameConfig
         ├── Commands: BoardView (src/features/board/board_view.gd)
         │               ├── Dots / Rune Grid Layer (Node2D)
         │               └── ArrowView instances (src/features/arrow/arrow_view.gd)
@@ -77,21 +77,28 @@ Main (Node2D — script: game_controller.gd)
 ├── BoardRoot (%BoardRoot, Node2D — script: board_view.gd)
 └── UI (CanvasLayer)
     ├── TopBar (%TopBar — offset dynamically by DisplayServer safe area)
-    │   ├── %LevelLabel (Label)
-    │   ├── %HeartsLabel (Label -> replaced by vector HeartsContainer in Phase 2.3)
+    │   ├── %HomeButton (Button — returns to Home or Shape Picker)
+    │   ├── %LevelLabel (Label — `Level N` or `<Shape Name> #N`)
+    │   ├── %HeartsView (HeartsView — custom vector _draw() Control)
     │   └── [Phase 2.4] LevelSelectButton, SettingsButton
-    ├── [Phase 2.2] BottomBar (HBoxContainer — offset above bottom safe area)
+    ├── BottomBar (%BottomBar, HBoxContainer — offset above bottom safe area)
     │   ├── %RestartButton (Button)
     │   └── %HintButton (Button)
-    ├── %ResultPopup (ColorRect -> styled PanelContainer card in Phase 2.3)
-    │   ├── %StatusLabel (Label)
-    │   └── %ActionButton (Button)
-    ├── %QuitPopup (ColorRect — Android Back exit confirmation overlay)
-    │   └── Panel (VBoxContainer)
-    │       ├── %QuitLabel (Label)
-    │       └── Buttons (HBoxContainer)
-    │           ├── %QuitCancelButton (Button)
-    │           └── %QuitConfirmButton (Button)
+    ├── %HomeView (HomeView — Infinite, Shapes (10×10), Grids (9×9–64×64) & Settings gear)
+    ├── %SettingsPopup (ColorRect scrim — Sound & Vibration modal bound to SaveManager)
+    ├── %LoadingOverlay (ColorRect scrim — non-blocking large grid generation indicator)
+    ├── %ResultPopup (ColorRect scrim)
+    │   └── %ResultCard (PanelContainer — StyleBoxFlat card via UIStyles)
+    │       └── Panel (VBoxContainer)
+    │           ├── %StatusLabel (Label)
+    │           └── %ActionButton (Button)
+    ├── %QuitPopup (ColorRect scrim — Android Back exit confirmation overlay)
+    │   └── %QuitCard (PanelContainer — StyleBoxFlat card via UIStyles)
+    │       └── Panel (VBoxContainer)
+    │           ├── %QuitLabel (Label)
+    │           └── Buttons (HBoxContainer)
+    │               ├── %QuitCancelButton (Button)
+    │               └── %QuitConfirmButton (Button)
     └── [Phase 2.4] LevelSelectOverlay / SettingsOverlay
 ```
 
@@ -102,7 +109,7 @@ Main (Node2D — script: game_controller.gd)
 ## 5. Core Domain Model (`src/core/`)
 
 ### 5.1 `GameConfig` (`src/core/game_config.gd`)
-Centralizes all constants, palette arrays, layout margins (`BOARD_MARGIN_X`, `BOARD_TOP_INSET`, `BOARD_BOTTOM_INSET`), tap tolerance (`TAP_TOLERANCE_CELLS`), tween durations, haptic durations (`15 ms` / `45 ms`), and UI strings.
+Centralizes all constants, palette arrays, layout margins (`BOARD_MARGIN_X`, `BOARD_TOP_INSET`, `BOARD_BOTTOM_INSET`), tap tolerance (`TAP_TOLERANCE_CELLS = 0.65`), tween durations, hint highlight parameters (`HINT_COLOR`, `HINT_PULSE_HALF_DURATION`), haptic durations (`15 ms` / `45 ms`), and UI strings.
 
 ### 5.2 `ArrowData` (`src/core/arrow_data.gd`)
 | Field / Method | Type | Meaning |
@@ -114,6 +121,7 @@ Centralizes all constants, palette arrays, layout margins (`BOARD_MARGIN_X`, `BO
 | `get_segment_length()` | `-> int` | Returns `maxi(1, cells.size() - 1)` |
 
 ### 5.3 `LevelData` (`src/core/level_data.gd`)
+Holds level number, `width`, `height`, `hearts`, `arrows: Array[ArrowData]`, optional `shape_mask: PackedByteArray`, `mode: String` (`"infinite"` / `"shape"`), `shape_id: String`, and `is_cell_playable(cell: Vector2i) -> bool`.
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
 | `level_number` | `int` | 1-indexed level number |
@@ -139,17 +147,19 @@ Centralizes all constants, palette arrays, layout margins (`BOARD_MARGIN_X`, `BO
 ```
 
 ### 5.5 `BoardState` (`src/core/board_state.gd`)
+Tracks `_occupancy: PackedInt32Array`, `_row_masks: PackedInt64Array`, and `_col_masks: PackedInt64Array` for `O(1)` bitmask ray validation (`<= 63` cells per axis, linear fallback above 63), enforces Void = Open Air (`0` bits on voids), rejects non-playable cells in `load_level()`, and exposes `can_arrow_escape()`, `try_remove_arrow()`, `get_hint_arrow_id()`, and `is_cleared()`.
 Stores a flat `PackedInt32Array` occupancy table (`y * width + x`, `-1` for empty) and `_arrows: Dictionary[int, ArrowData]`.
 - `load_level(level: LevelData) -> void`
 - `is_in_bounds(cell: Vector2i) -> bool`
 - `can_arrow_escape(arrow_id: int) -> bool`
 - `try_remove_arrow(arrow_id: int) -> bool`
 - `is_cleared() -> bool`
-- *(Phase 2.2)* `get_hint_arrow_id() -> int` — returns the deterministic first escapable arrow ID (or `-1` if empty/none).
+- `get_hint_arrow_id() -> int` — returns the deterministic lowest escapable arrow ID (or `-1` if empty/none).
 
 ---
 
 ## 6. Runtime State & State Machine
+`GameController` tracks explicit modes (`HOME`, `SHAPE_SELECT`, `LOADING_LEVEL`, `READY`, `LEVEL_CLEARED`, `GAME_OVER`, `OVERLAY_OPEN`), boots onto `%HomeView`, routes Android Back cleanly (`Gameplay -> Home / Shape Picker -> Home -> %QuitPopup`), and disables gameplay/buttons outside `READY`.
 
 `GameController` manages explicit gameplay states (formalized in Phase 2.1):
 
@@ -174,11 +184,14 @@ READY <-> OVERLAY_OPEN (Quit / Settings / Level Select)
 | Module | Layer | Responsibilities | Must NOT Do |
 | :--- | :--- | :--- | :--- |
 | `BoardState` | `src/core/` | Occupancy grid, ray checks, removal, clear state, hint lookup | Access Nodes, input, tweens, or files |
-| `LevelLoader` | `src/core/` | Read & validate `level_%03d.json` into `LevelData` | Mutate gameplay state or UI |
+| `LevelGenerator` | `src/core/` | *(ADR-014)* Deterministic seeded runtime level generation for Infinite (`5×5`–`10×10`) and `10×10` Shapes with `BoardState` solvability guarantee | Mutate UI, nodes, or rely on pre-generated JSONs |
+| `LevelLoader` | `src/core/` | *(Legacy `v1.0.0`, superseded in Phase 2 by `LevelGenerator`)* Read `level_%03d.json` into `LevelData` | Mutate gameplay state or UI |
 | `SaveManager` | `src/autoload/` | Persist progress & settings in `user://save.cfg` (`ConfigFile`) | Store `.tres` resources or secrets |
-| `AudioManager` | `src/autoload/` | Pooled `AudioStreamPlayer` SFX & streak pitch ramping | Contain puzzle rules |
+| `AudioManager` | `src/autoload/` | Pooled `AudioStreamPlayer` SFX (6 players, procedural 16-bit mono WAVs) & streak pitch ramping | Contain puzzle rules |
 | `GameController` | `src/features/game/` | Own `BoardState`, state transitions, hearts, safe-area layout, Android Back, HUD/popups | Perform grid ray math directly |
-| `BoardView` | `src/features/board/` | Dynamic board centering/scaling, dot/rune rendering, touch hit-testing, `ArrowView` lifecycle | Decide escape legality or win/loss |
+| `HeartsView` | `src/features/game/` | Custom vector `_draw()` hearts, active/lost differentiation, reduced-motion-safe loss tween | Decide heart deduction rules |
+| `UIStyles` | `src/features/ui/` | Shared `StyleBoxFlat` builders for popup cards, board backing, and 5-state buttons | Hardcode raw hex tokens |
+| `BoardView` | `src/features/board/` | Dynamic board centering/scaling, rounded stone backing & rune dots, touch hit-testing, `ArrowView` lifecycle | Decide escape legality or win/loss |
 | `ArrowView` | `src/features/arrow/` | Path-sampling escape tween, red bump tween, hint pulse, launch particles | Modify `BoardState` or HUD |
 
 ---
@@ -195,28 +208,29 @@ while is_in_bounds(cursor):
 return true
 ```
 
-### 8.2 Deterministic Hint (`BoardState.get_hint_arrow_id`, Sub-Phase 2.2)
-Iterates remaining arrow IDs in deterministic sorted order and returns the first ID where `can_arrow_escape(id)` is `true` (or `-1` if board is empty). Because all levels are verified solvable and every valid move in a reverse-placed board preserves solvability, at least one escapable piece is guaranteed whenever `_arrows` is non-empty.
+### 8.2 Deterministic Hint (`BoardState.get_hint_arrow_id`)
+Iterates remaining arrow IDs in deterministic ascending sorted order and returns the first ID where `can_arrow_escape(id)` is `true` (or `-1` if board is empty or deadlocked). Because all levels are verified solvable and every valid move in a reverse-placed board preserves solvability, at least one escapable piece is guaranteed whenever `_arrows` is non-empty.
 
 ---
 
 ## 9. Tap-to-Escape Interaction Sequence
 
-1. User touches screen; `BoardView._unhandled_input` filters non-primary/multi-touch events (Phase 2.2 guard), transforms screen coordinates to local board space, and resolves the hit via exact cell match first, then segment proximity (`TAP_TOLERANCE_CELLS`).
-2. `BoardView` emits `arrow_tapped(arrow_id)`.
-3. `GameController._on_arrow_tapped(arrow_id)` checks state (`READY`) and `not _board_view.is_arrow_busy(arrow_id)`.
+1. User touches screen; `BoardView._unhandled_input` tracks `_active_touch_index` to ignore secondary simultaneous touches, ignores touch-emulated mouse clicks (`InputEvent.DEVICE_ID_EMULATION`), transforms screen coordinates to local board space, and resolves the hit via exact cell match first, then segment proximity (`TAP_TOLERANCE_CELLS = 0.65`).
+2. `BoardView` marks the viewport input handled and emits `arrow_tapped(arrow_id)`.
+3. `GameController._on_arrow_tapped(arrow_id)` checks state (`READY`) and `not _board_view.is_arrow_busy(arrow_id)`, then clears any active hint via `_board_view.clear_hint()`.
 4. `GameController` calls `_board_state.try_remove_arrow(arrow_id)`:
-   - **True (Escape):** `BoardView.play_arrow_escape(arrow_id)` removes the view from active lookup and tweens it off-screen (`queue_free` on finish); `AudioManager` plays pitch-ramped escape SFX (Phase 2.3); `Input.vibrate_handheld(15)` fires if haptics enabled. If `_board_state.is_cleared()`, saves progress and transitions to `LEVEL_CLEARED`.
-   - **False (Blocked):** `BoardView.play_arrow_bump(arrow_id)` plays red bump animation; streak pitch resets; `_hearts` decrements by `1`; HUD updates; `Input.vibrate_handheld(45)` fires if haptics enabled. If `_hearts <= 0`, transitions to `GAME_OVER`.
+- **True (Escape):** `BoardView.play_arrow_escape(arrow_id)` removes the view from active lookup and tweens it off-screen (`queue_free` on finish); `AudioManager` plays pitch-ramped escape SFX (zero vibration on escape). If `_board_state.is_cleared()`, saves progress and transitions to `LEVEL_CLEARED`.
+   - **False (Blocked):** `BoardView.play_arrow_bump(arrow_id)` plays red bump animation; streak pitch resets; `_hearts` decrements by `1`; HUD updates; `Input.vibrate_handheld(45)` fires if `SaveManager.haptics_enabled` (heart-loss-only vibration). If `_hearts <= 0`, transitions to `GAME_OVER`.
 
 ---
 
-## 10. Offline Level Generation & Validation (`tools/generate_levels.py`)
+## 10. Level Generation & Validation (`src/core/level_generator.gd`, `ADR-014`)
+- **`ShapeDefinition` (`src/core/shape_definition.gd`):** Pure `RefCounted` container holding `id`, `display_name`, `width`, `height`, and `shape_mask` (`PackedByteArray` where `1` = playable, `0` = void), plus `is_cell_playable()`, `get_playable_count()`, and `has_isolated_cells()`.
+- **`BoardShapes` (`src/core/board_shapes.gd`):** Static ASCII `#`/`.` parser and curated library of 6 zero-orphan `10×10` shapes (`heart`, `rocket`, `diamond`, `cross`, `ring`, `hourglass`).
+- **`LevelGenerator` (`src/core/level_generator.gd`):** Pure `RefCounted` procedural puzzle builder using isolated `RandomNumberGenerator` instances, explicit deterministic FNV-1a integer hashing for `shape_id`, reverse-placement + dependency-chain scoring, `PackedInt64Array` bitmask raychecks, and mandatory `BoardState` greedy-peel (`get_hint_arrow_id()`) verification with deterministic retry salts (`generate_infinite_level()` up to `10×10` / portrait `7×9` & `8×10`; `generate_shape_level()` targeting `>= 65%` playable cell coverage).
 
-- Uses reverse placement: repeatedly samples candidate pieces whose forward escape ray does not intersect already-placed pieces, favoring candidates that block existing rays (`block_score * 3 + len(cells)`) to create real dependency chains.
-- Runs `verify_solvable(w, h, arrows)` on every generated level by greedily peeling unobstructed pieces until empty; raises `RuntimeError` if any level fails.
-- Deterministic seeds (`seed = 1000 + lvl`) guarantee reproducible regeneration.
-- `tools/.gdignore` ensures Python scripts and test harnesses are never imported by Godot or bundled into Android `.aab` exports.
+- **Runtime Flow (`ADR-014`):** `GameController` delegates level construction to `LevelGenerator` for both Infinite progression (`generate_infinite_level`) and `10×10` silhouettes (`generate_shape_level`), preserving `LevelLoader` / `data/levels/` strictly as baseline test fixtures.
+- **Historical `v1.0.0` Baseline (`tools/generate_levels.py`, superseded by `ADR-014`):** Used reverse placement (`block_score * 3 + len(cells)`) and `verify_solvable(w, h, arrows)` with deterministic seeds (`seed = 1000 + lvl`) to export static JSONs. `tools/.gdignore` keeps Python scripts and test harnesses out of Godot imports and `.aab` exports.
 
 ---
 
@@ -227,25 +241,31 @@ E:\Projects\ArrowEscape\arrow-escape\
 ├── AGENTS.md                        # Permanent AI agent contract
 ├── project.godot                    # Godot 4.8 config, autoloads, icon & boot splash
 ├── export_presets.cfg               # Non-secret Android AAB preset (com.aryabytes.rocketruin)
-├── main.tscn                        # LEGACY unused scene (remove in Sub-Phase 2.5)
+├── main.tscn                        # LEGACY unused scene (remove in Phase 4)
 ├── assets/
 │   ├── textures/                    # icon_512.png, icon_192.png, icon_adaptive_fg/bg.png
-│   └── audio/                       # SFX .wav/.ogg assets (Sub-Phase 2.3)
+│   └── audio/                       # Optional audio folder (procedural WAVs in AudioManager)
 ├── data/
-│   └── levels/                      # level_001.json ... level_020.json (100 in Sub-Phase 2.4)
+│   └── levels/                      # Legacy v1.0.0 JSON baseline (superseded in Phase 2 by ADR-014)
 ├── docs/
 │   ├── GAME_DESIGN.md
 │   ├── TECHNICAL_ARCHITECTURE.md
 │   └── DECISIONS.md
 ├── src/
-│   ├── core/                        # Pure RefCounted logic (zero Node/UI deps)
-│   ├── autoload/                    # SaveManager (2.1), AudioManager (2.3)
+│   ├── core/                        # Pure RefCounted logic (shape_definition.gd, board_shapes.gd, board_state.gd, level_generator.gd)
+│   ├── autoload/                    # SaveManager (2.1 + [shapes]), AudioManager (Phase 1 / 2.3)
 │   └── features/
 │       ├── arrow/arrow_view.gd
 │       ├── board/board_view.gd
-│       ├── game/game_controller.gd
-│       ├── game/main.tscn           # ACTIVE main scene
-│       └── level_select/            # Level Select & Settings modals (Sub-Phase 2.4)
+│       ├── home/
+│       │   ├── home_view.gd
+│       │   └── shape_preview.gd
+│       ├── game/
+│       │   ├── game_controller.gd
+│       │   ├── hearts_view.gd
+│       │   └── main.tscn            # ACTIVE main scene
+│       ├── ui/ui_styles.gd          # StyleBoxFlat builders (Phase 1 / 2.3)
+│       └── level_select/            # Infinite/paginated Level Select & Settings (Phase 3)
 └── tools/
     ├── .gdignore                    # CRITICAL: keeps tools/ out of .aab bundles
     ├── generate_levels.py
@@ -259,8 +279,9 @@ E:\Projects\ArrowEscape\arrow-escape\
 ## 12. Input, Safe Area & Responsive Layout
 
 - **Dynamic Board Sizing:** `BoardView._layout(viewport_size)` computes `_cell_size = maxf(1.0, floorf(minf(usable_w / _grid_w, usable_h / _grid_h)))` and centers the grid inside the safe playable rectangle; `BoardView.update_layout(viewport_size)` rescales active `ArrowView` pieces (`ArrowView.update_cell_size`) when the viewport changes.
-- **Safe-Area Insets (Sub-Phase 2.1):** `GameController` converts `DisplayServer.get_display_safe_area()` via `BoardView.compute_safe_insets(safe_area, window_rect, viewport_size, is_mobile)` on startup and `get_viewport().size_changed`, falling back cleanly to `0.0` on desktop when `safe_area` reports monitor usable bounds larger than the preview window, and updating `%TopBar` offsets and `BoardView` insets (`set_safe_insets`) so notches and Android 15/16 edge-to-edge system bars never overlap controls.
-- **Android Back Navigation (Sub-Phase 2.1):** `GameController` disables auto-quit (`get_tree().set_auto_accept_quit(false)`) and handles `NOTIFICATION_WM_GO_BACK_REQUEST` in `_notification(what)` to dismiss `%QuitPopup` back to `READY` or open `%QuitPopup` (`OVERLAY_OPEN`) while in `READY`, ignoring Back during `LEVEL_CLEARED` / `GAME_OVER` transitions; `NOTIFICATION_WM_CLOSE_REQUEST` calls `get_tree().quit()` so desktop window close stays functional.
+- **Safe-Area Insets (Sub-Phase 2.1 / 2.2 / Goal 7):** `GameController` converts `DisplayServer.get_display_safe_area()` via `BoardView.compute_safe_insets(...)` (delegating to pure `SafeAreaHelper.compute_insets_from_window` / `SafeAreaHelper.compute_margins` in `src/core/safe_area_helper.gd`) on startup and `get_viewport().size_changed`, falling back cleanly to `0.0` on desktop when `safe_area` reports monitor usable bounds larger than the preview window, updating `%TopBar` offsets, positioning `%BottomBar` cleanly above the bottom safe inset, and reserving vertical space (`absf(_bottom_bar.offset_top) + GameConfig.BOARD_HUD_GAP`) in `BoardView` (`set_safe_insets`) so notches, `%BottomBar`, and Android 15/16 gesture bars never overlap the board.
+- **Mobile Battery, 60 FPS & Reduced Motion (Goal 7):** `project.godot` caps `application/run/max_fps=60` while keeping `renderer/rendering_method.mobile="gl_compatibility"` (avoiding `low_processor_usage_mode` on mobile). `GameController._process()` is disabled (`set_process(false)`) whenever no background `WorkerThreadPool` task is active, and `NOTIFICATION_APPLICATION_PAUSED` / `NOTIFICATION_APPLICATION_FOCUS_OUT` flush `SaveManager.save()` immediately. `SaveManager.reduced_motion` is exposed in `%SettingsPopup` and disables `EscapeSparksPool` bursts, `HeartsView` loss recoil, `ArrowView` bump shake, and hint pulsing.
+- **Android Back Navigation:** `GameController` disables auto-quit (`get_tree().set_auto_accept_quit(false)`) and handles `NOTIFICATION_WM_GO_BACK_REQUEST` in `_notification(what)`: Gameplay (`READY` / `LEVEL_CLEARED` / `GAME_OVER`) returns to `HOME` (or `SHAPE_SELECT` in Shapes mode), `SHAPE_SELECT` returns to `HOME`, and `HOME` toggles `%QuitPopup` (`OVERLAY_OPEN`). `NOTIFICATION_WM_CLOSE_REQUEST` calls `get_tree().quit()`.
 
 ---
 
@@ -275,7 +296,18 @@ schema_version=1
 [progress]
 current_level=1
 highest_unlocked_level=1
+highest_level_reached=1
+infinite_clears=0
 best_hearts={}
+
+[shapes]
+shape_level_by_id={}
+shape_cleared_count_by_id={}
+shapes_cleared={}
+shape_best_hearts_by_id={}
+
+[grids]
+grids_cleared={}
 
 [settings]
 sound_enabled=true
@@ -286,15 +318,17 @@ reduced_motion=false
 - Missing keys fall back cleanly to defaults.
 - Corrupt or unreadable files recover gracefully to defaults without crashing startup.
 - Supports an optional injectable file path (`_init(p_save_path)` / `load_save(p_path)`) so automated tests use an isolated temporary path (`user://test_save_2_1.cfg`) without touching player data.
-- `GameController` resumes `SaveManager.current_level` on startup (clamping safely against `LevelLoader.get_max_level()`), persists clears immediately before the `LEVEL_CLEAR_DELAY` timer, and gates `Input.vibrate_handheld(...)` on `SaveManager.haptics_enabled`.
+- `GameController` boots onto `HomeView` (`GameState.HOME`), passes `SaveManager.current_level` and shape cleared counts, advances `SaveManager` immediately on level clear, and gates `Input.vibrate_handheld(...)` on `SaveManager.haptics_enabled`.
 
 ---
 
-## 14. Audio, Haptics & Visual Effects (Sub-Phase 2.3)
+## 14. Audio, Haptics & Visual Effects (Sub-Phase 2.3 / Goal 4)
 
-- `AudioManager` pre-allocates a small pool (e.g., 6 `AudioStreamPlayer` nodes) to support overlapping rapid-fire taps without allocating nodes per tap.
-- Consecutive valid escapes increment a streak counter that raises `pitch_scale` (`1.0` → capped at `~1.35`); a blocked tap or timer timeout resets the streak.
-- `CPUParticles2D` bursts use lightweight particle counts, `one_shot = true`, and respect `reduced_motion`.
+- `AudioManager` runs with `process_mode = Node.PROCESS_MODE_ALWAYS`, pre-allocates `6` `AudioStreamPlayer` nodes, and generates 16-bit mono `22050 Hz` `AudioStreamWAV` clips procedurally in memory (escape pop, blocked thud, level clear chime, game over cue, UI click), reading `SaveManager.sound_enabled` dynamically on every play call.
+- Consecutive valid escapes increment `_streak_count` and raise `pitch_scale` from `1.0` in `0.06` steps up to `1.36`; `play_blocked()`, `reset_streak()`, `play_game_over()`, or `> 1.8 s` elapsed between escapes resets the streak.
+- `HeartsView` renders custom `_draw()` vector hearts in `%TopBar`, synced with `SaveManager.reduced_motion`.
+- `BoardView` hosts `EscapeSparksPool` (`src/features/fx/escape_sparks_pool.gd`, `8`-slot `CPUParticles2D` ring buffer, `12` particles, `0.35 s` lifetime) in board-transform space so bursts align with escaping heads across zoom/pan states and allocate zero runtime nodes; skipped when `SaveManager.reduced_motion` is `true`.
+- `UIStyles` (`make_popup_card()`, `make_panel_surface()`, `apply_button_theme()`, `apply_button_style()`, `apply_popup_card()`) applies Rocket Ruin dark theme tokens consistently across Home, Grids, Settings, Gameplay HUD, and Popups.
 
 ---
 
@@ -312,10 +346,13 @@ reduced_motion=false
 ### Automated Verification
 1. **Static Parse Check:** `godot --headless --quit --check-only`
 2. **Headless Unit/Regression Runner (`tools/run_tests.gd`, Sub-Phase 2.1+):**
-   - `BoardState`: clear ray in all 4 directions, blocked ray, removal clears occupancy, `is_cleared()`, `get_hint_arrow_id()` (Sub-Phase 2.2).
+   - `BoardState`: clear ray in all 4 directions, blocked ray, removal clears occupancy, `is_cleared()`, `get_hint_arrow_id()` (empty/deadlock/lowest-ID determinism & full hint-solve across all levels).
    - `LevelLoader`: loads every `data/levels/level_%03d.json`, validates bounds, unique IDs, and solvability via `BoardState` simulation.
    - `SaveManager`: save/load round-trip to a temporary path (`user://test_save_2_1.cfg`), `record_level_clear()` max `best_hearts`, defaults on missing/corrupt file, `reset_progress()`, cleanup afterward.
-   - `BoardView`: `compute_safe_insets()` desktop fallback and mobile cutout/gesture-bar viewport scaling.
+   - `BoardView`: `compute_safe_insets()` desktop fallback and mobile cutout/gesture-bar viewport scaling, multi-touch/emulated-mouse guard, hint highlight lifecycle, and `TAP_TOLERANCE_CELLS = 0.65` hit-testing.
+   - `AudioManager`: pool size `6`, streak pitch ramp cap at `1.36`, `play_blocked()` / `reset_streak()` / `> 1.8 s` timeout resets, and silent skip when `sound_enabled == false`.
+   - `HeartsView`: `current`/`max_hearts` clamping, active/lost tracking, and `animate_loss` under both `reduced_motion` states.
+   - `UIStyles` & Sparks: `StyleBoxFlat` token compliance, 5-state button overrides, and `CPUParticles2D` escape spark gating on `reduced_motion`.
 3. **Python Level Generator Check:** `python .\tools\generate_levels.py` (when levels change) — 100% pass on `verify_solvable()`.
 4. **Git Hygiene Check:** `git status` and `git diff --stat` confirm zero leaked binaries or credentials.
 
