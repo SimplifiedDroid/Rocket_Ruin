@@ -22,7 +22,15 @@ static func get_level_spec(level_number: int) -> Dictionary:
 	var min_coverage: float = 0.62
 	var tier: String = "Onboarding"
 
-	if safe_level <= 3:
+	if safe_level == 1:
+		width = 4
+		height = 4
+		min_len = 2
+		max_len = 3
+		target_coverage = 0.625
+		min_coverage = 0.625
+		tier = "Onboarding"
+	elif safe_level <= 3:
 		width = 5
 		height = 5
 		min_len = 2

@@ -1,5 +1,7 @@
 extends Node
 
+signal theme_changed(theme_id: String)
+
 const DEFAULT_SAVE_PATH: String = "user://save.cfg"
 const SCHEMA_VERSION: int = 1
 
@@ -8,6 +10,7 @@ const SECTION_PROGRESS: String = "progress"
 const SECTION_SHAPES: String = "shapes"
 const SECTION_GRIDS: String = "grids"
 const SECTION_SETTINGS: String = "settings"
+const SECTION_ONBOARDING: String = "onboarding"
 
 var schema_version: int = SCHEMA_VERSION
 var current_level: int = 1
@@ -31,6 +34,10 @@ var grids_cleared: Dictionary[String, int] = {}
 var sound_enabled: bool = true
 var haptics_enabled: bool = true
 var reduced_motion: bool = false
+var app_theme: String = ThemePalette.THEME_BLACK
+var tutorial_completed: bool = false
+var story_intro_seen: bool = false
+var zoom_tip_seen: bool = false
 
 var _save_path: String = DEFAULT_SAVE_PATH
 var _dirty: bool = false
@@ -222,6 +229,25 @@ func load_save(p_path: String = "") -> void:
 	if raw_reduced is bool:
 		reduced_motion = raw_reduced
 
+	var raw_theme: Variant = config.get_value(SECTION_SETTINGS, "app_theme", ThemePalette.THEME_BLACK)
+	if raw_theme is String:
+		app_theme = ThemePalette.sanitize_theme_id(raw_theme)
+	else:
+		app_theme = ThemePalette.THEME_BLACK
+
+	if config.has_section_key(SECTION_ONBOARDING, "tutorial_completed"):
+		var raw_tut: Variant = config.get_value(SECTION_ONBOARDING, "tutorial_completed", false)
+		tutorial_completed = raw_tut if raw_tut is bool else false
+	else:
+		# Returning-player migration: never force existing players into the tutorial.
+		tutorial_completed = highest_level_reached > 1 or story_clears > 0 or get_shape_clear_count("random") > 0
+
+	var raw_story_intro: Variant = config.get_value(SECTION_ONBOARDING, "story_intro_seen", false)
+	story_intro_seen = raw_story_intro if raw_story_intro is bool else false
+
+	var raw_zoom_tip: Variant = config.get_value(SECTION_ONBOARDING, "zoom_tip_seen", false)
+	zoom_tip_seen = raw_zoom_tip if raw_zoom_tip is bool else false
+
 
 func save(p_path: String = "") -> void:
 	var target_path: String = _save_path if p_path.is_empty() else p_path
@@ -277,6 +303,10 @@ func save(p_path: String = "") -> void:
 	config.set_value(SECTION_SETTINGS, "sound_enabled", sound_enabled)
 	config.set_value(SECTION_SETTINGS, "haptics_enabled", haptics_enabled)
 	config.set_value(SECTION_SETTINGS, "reduced_motion", reduced_motion)
+	config.set_value(SECTION_SETTINGS, "app_theme", app_theme)
+	config.set_value(SECTION_ONBOARDING, "tutorial_completed", tutorial_completed)
+	config.set_value(SECTION_ONBOARDING, "story_intro_seen", story_intro_seen)
+	config.set_value(SECTION_ONBOARDING, "zoom_tip_seen", zoom_tip_seen)
 
 	var encoded: String = config.encode_to_text()
 	var tmp_path: String = target_path + ".tmp"
@@ -362,6 +392,36 @@ func set_haptics_enabled(enabled: bool) -> void:
 
 func set_reduced_motion(enabled: bool) -> void:
 	reduced_motion = enabled
+	save()
+
+
+func set_app_theme(theme_id: String) -> void:
+	var sanitized: String = ThemePalette.sanitize_theme_id(theme_id)
+	if sanitized == app_theme:
+		return
+	app_theme = sanitized
+	save()
+	theme_changed.emit(app_theme)
+
+
+func mark_tutorial_completed() -> void:
+	if tutorial_completed:
+		return
+	tutorial_completed = true
+	save()
+
+
+func mark_story_intro_seen() -> void:
+	if story_intro_seen:
+		return
+	story_intro_seen = true
+	save()
+
+
+func mark_zoom_tip_seen() -> void:
+	if zoom_tip_seen:
+		return
+	zoom_tip_seen = true
 	save()
 
 
@@ -509,6 +569,10 @@ func _apply_defaults() -> void:
 	sound_enabled = true
 	haptics_enabled = true
 	reduced_motion = false
+	app_theme = ThemePalette.THEME_BLACK
+	tutorial_completed = false
+	story_intro_seen = false
+	zoom_tip_seen = false
 
 
 func _parse_int_key(raw_key: Variant) -> int:

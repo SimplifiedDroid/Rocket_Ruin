@@ -6,6 +6,19 @@ const DEFAULT_HEARTS: int = 3
 const ENABLE_GRIDS_MODE: bool = false
 const STORY_ARROW_STROKE_RATIO: float = 0.28
 const TEXT_MODE_STORY: String = "Story"
+const BOTTOM_TAB_LEFT_TITLE: String = "Cards"
+const BOTTOM_TAB_CENTER_TITLE: String = "Home"
+const BOTTOM_TAB_RIGHT_TITLE: String = "Challenges"
+const CARDS_UNLOCK_LEVEL: int = 50
+const CHALLENGES_UNLOCK_LEVEL: int = 30
+
+
+static func is_cards_unlocked(highest_level_reached: int) -> bool:
+	return highest_level_reached >= CARDS_UNLOCK_LEVEL
+
+
+static func is_challenges_unlocked(highest_level_reached: int) -> bool:
+	return highest_level_reached >= CHALLENGES_UNLOCK_LEVEL
 
 enum ShapeDifficulty {
 	EASY,

@@ -31,8 +31,10 @@ var _play_frontier_btn: Button = null
 var _highest_level: int = 1
 var _stars_by_level: Dictionary[int, int] = {}
 var _reduced_motion: bool = false
+var _palette: Dictionary = ThemePalette.get_palette(ThemePalette.THEME_BLACK)
 var _loaded_start_page: int = 0
 var _loaded_end_page: int = 0
+var _bg_rect: ColorRect = null
 
 
 class _InfiniteMapCanvas extends Control:
@@ -387,9 +389,13 @@ class _InfiniteMapCanvas extends Control:
 			p0.y -= effective_scroll
 			p1.y -= effective_scroll
 			_fill_curve_segment(p0, p1)
-			draw_polyline(_scratch_seg, Color("#1B2B44"), 24.0, false)
+			draw_polyline(_scratch_seg, owner_view._palette["map_path_outer"] as Color, 24.0, false)
 			var is_unlocked_seg: bool = lvl < highest
-			var spine_col: Color = Color(0.25882354, 0.8745098, 1.0, 0.55) if is_unlocked_seg else Color("#2A4063")
+			var spine_col: Color = (
+				owner_view._palette["map_path_unlocked"] as Color
+				if is_unlocked_seg
+				else owner_view._palette["map_path_locked"] as Color
+			)
 			draw_polyline(_scratch_seg, spine_col, 4.0, false)
 
 		# Cap banner above final level (MAX_LEVEL)
@@ -510,6 +516,18 @@ func _get_loaded_level_bounds() -> Vector2i:
 	return Vector2i(start_lvl, end_lvl)
 
 
+func apply_theme(palette: Dictionary) -> void:
+	_palette = palette
+	if _bg_rect != null:
+		_bg_rect.color = palette["bg"] as Color
+	if _back_btn != null:
+		UIStyles.apply_button_style(_back_btn, UIStyles.ButtonVariant.SECONDARY, palette)
+	if _play_frontier_btn != null:
+		UIStyles.apply_button_style(_play_frontier_btn, UIStyles.ButtonVariant.PRIMARY, palette)
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
 func open_for_frontier(highest_level: int) -> void:
 	show_map(highest_level, _stars_by_level, _reduced_motion)
 
@@ -553,11 +571,11 @@ func hide_map() -> void:
 
 
 func _build_ui() -> void:
-	var bg: ColorRect = ColorRect.new()
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.color = GameConfig.BG_COLOR
-	bg.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(bg)
+	_bg_rect = ColorRect.new()
+	_bg_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bg_rect.color = _palette["bg"] as Color
+	_bg_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_bg_rect)
 
 	_safe_container = Control.new()
 	_safe_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

@@ -160,6 +160,7 @@ Generated boards use five explicit arrow-length tiers: **Very Short** (`2–3` c
 - **Shapes Difficulties (`Easy`, `Hard`, `Extreme`, `God`):** Launching **Shapes** or tapping **Next** randomly selects a non-repeating silhouette and one of 4 resolution-scaled difficulties defined in `GameConfig.get_shape_difficulty_spec()` (`Easy` `0.75×`, `Hard` `1.00×`, `Extreme` `1.35×`, `God` `1.70×`, clamped to `20–62` cells per axis). Restart replays the current silhouette and difficulty.
 - **Story Mode (`StoryProgression` & `StoryChamberView`):** Features a hollow center containment chamber cycling across 3 modular events (`FLOOD_RESCUE`, `CORE_MELTDOWN`, `AIRLOCK_SEAL`), with chamber-safe arrow generation (zero arrows pointing into or across the chamber), hazard progression with clear-relief and mistake-penalty pacing, and `SaveManager` persistence (`story_level_reached`, `story_clears`).
 - **Hint & Retry Asset Economy (`EconomyConfig`, `MonetizationService`, `AssetStoreModal`):** Players start with `5` Hints and `5` Retries, earn more via wins (`+1/+1` on Story and first-clear Infinite, difficulty-scaled on Shapes), and see live balances on the HUD. Future rewarded ads and IAP packs sit behind `ADS_ENABLED = false` and `IAP_ENABLED = false`.
+- **Global Themes (`ThemePalette`):** Supports **All Black** (`"black"`, `#000000`) and **All White** (`"white"`, `#FFFFFF`) persisted via `SaveManager.app_theme`, with WCAG-verified contrast ratios across all text, CTAs, monochrome arrows, and 5-tier Infinite colors.
 | Tier | Levels | Grid Size | Max Piece Length | Difficulty Focus |
 | :--- | :--- | :--- | :--- | :--- |
 | Tier 1 — Ruins Gate | 001 – 010 | `5×5` | 3 | Clean onboarding, forgiving open starts |
@@ -266,3 +267,17 @@ Shapes and Random Shapes use procedural length quotas based on active cells, but
 - `docs/DECISIONS.md` records accepted decisions, rationale, and open items.
 
 If code and this document diverge, do not silently change a product rule—flag the conflict, follow the latest explicit user instruction, and update the affected docs together.
+
+## First-Level Interactive Tutorial & JIT Tips
+- **4×4 Tutorial Micro-Board (`TutorialScript`):** Intercepts first-time players on their first level launch (`Infinite`, `Shapes`, or `Story`) when `SaveManager.tutorial_completed == false`. Walks through 4 guided arrows (`[1, 3, 2, 4]`) with a non-destructive blocked-tap demonstration on Step 2, zero heart loss, zero economy spend, and a top-right **Skip** button.
+- **Returning-Player Migration:** Existing saves with `highest_level_reached > 1`, `story_clears > 0`, or `get_shape_clear_count("random") > 0` automatically migrate to `tutorial_completed = true`.
+- **Replay Tutorial:** Available in the Home **Settings** modal without affecting progression or economy balances.
+- **JIT Tips:** Story mode pauses the hazard timer on first launch with a dismissible intro banner (`story_intro_seen`). Large Shapes (`max(w, h) >= 40`) show a one-time auto-fading `"Pinch to zoom · Drag to pan"` toast (`zoom_tip_seen`).
+
+## Infinite Level 1 Tutorial Unification & 3-Tab Bottom Navigation Bar
+- **Infinite Level 1 = 4×4 Tutorial Board:** Infinite Level `1` permanently uses the handcrafted 4-arrow `4×4` board (`[1, 3, 2, 4]`). Guided tutorial overlays run **only** on the first clear (until `tutorial_completed = true` or **Skip** is tapped); subsequent replays load the same `4×4` board with normal Infinite gameplay and no tutorial overlay. Shapes and Story no longer trigger the 4×4 tutorial.
+- **3-Tab Bottom Navigation Bar (`BottomNavBar`):**
+  - Left: **Cards** (`GameConfig.BOTTOM_TAB_LEFT_TITLE`), unlocked at Infinite **Lv 50**.
+  - Middle: **Home** (`GameConfig.BOTTOM_TAB_CENTER_TITLE`), always unlocked and default.
+  - Right: **Challenges** (`GameConfig.BOTTOM_TAB_RIGHT_TITLE`), unlocked at Infinite **Lv 30**.
+  - Hidden on **Infinite Map** and during active gameplay. Pressing Android Back on an unlocked Cards/Challenges tab returns to **Home**.

@@ -73,6 +73,16 @@ var _board_state: BoardState = BoardState.new()
 var _level_generator: LevelGenerator = LevelGenerator.new()
 var _monetization_service: MonetizationService = MonetizationService.new()
 var _asset_store_modal: AssetStoreModal = null
+var _theme_black_btn: Button = null
+var _theme_white_btn: Button = null
+var _tutorial_script: TutorialScript = TutorialScript.new()
+var _tutorial_overlay: TutorialOverlay = null
+var _tutorial_skip_btn: Button = null
+var _is_tutorial_active: bool = false
+var _bottom_nav_bar: BottomNavBar = null
+var _hub_tab_view: ColorRect = null
+var _hub_tab_title: Label = null
+var _hub_tab_body: Label = null
 var _infinite_map_view: InfiniteMapView = null
 var _story_chamber_view: StoryChamberView = null
 var _active_story_level: int = 1
@@ -146,6 +156,7 @@ func _ready() -> void:
 	_vibration_label.text = GameConfig.TEXT_SETTINGS_VIBRATION
 	_reduced_motion_label.text = GameConfig.TEXT_SETTINGS_REDUCED_MOTION
 	_settings_close_button.text = GameConfig.TEXT_BTN_CLOSE
+	_build_theme_toggle_row()
 	var app_version: String = str(ProjectSettings.get_setting("application/config/version", "1.0.0"))
 	if app_version.is_empty():
 		app_version = "1.0.0"
@@ -154,6 +165,7 @@ func _ready() -> void:
 	_levels_close_button.text = GameConfig.TEXT_BTN_CLOSE
 
 	_apply_theme()
+	SaveManager.theme_changed.connect(_on_theme_changed)
 	_random_shape_rng.randomize()
 
 	_board_view.arrow_tapped.connect(_on_arrow_tapped)
@@ -195,6 +207,11 @@ func _ready() -> void:
 	_asset_store_modal.set_service(_monetization_service)
 	_asset_store_modal.closed.connect(_on_asset_store_closed)
 	_home_view.get_parent().add_child(_asset_store_modal)
+	_tutorial_overlay = TutorialOverlay.new()
+	_tutorial_overlay.story_intro_dismissed.connect(_on_story_intro_dismissed)
+	_home_view.get_parent().add_child(_tutorial_overlay)
+	_build_tutorial_skip_button()
+	_build_bottom_nav_and_hub_tabs()
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
 
 	_apply_safe_area()
@@ -274,41 +291,182 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 
 
+func _build_theme_toggle_row() -> void:
+	if _settings_title == null or _theme_black_btn != null:
+		return
+	var settings_vbox: Node = _settings_title.get_parent()
+	if settings_vbox == null:
+		return
+	var row: HBoxContainer = HBoxContainer.new()
+	row.name = "ThemeRow"
+	row.add_theme_constant_override("separation", 12)
+	var lbl: Label = Label.new()
+	lbl.text = "Theme"
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 22)
+	row.add_child(lbl)
+
+	_theme_black_btn = Button.new()
+	_theme_black_btn.text = "Black"
+	_theme_black_btn.custom_minimum_size = Vector2(96.0, 48.0)
+	_theme_black_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		SaveManager.set_app_theme(ThemePalette.THEME_BLACK)
+	)
+	row.add_child(_theme_black_btn)
+
+	_theme_white_btn = Button.new()
+	_theme_white_btn.text = "White"
+	_theme_white_btn.custom_minimum_size = Vector2(96.0, 48.0)
+	_theme_white_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		SaveManager.set_app_theme(ThemePalette.THEME_WHITE)
+	)
+	row.add_child(_theme_white_btn)
+
+	settings_vbox.add_child(row)
+	settings_vbox.move_child(row, _settings_title.get_index() + 1)
+
+
+func _build_tutorial_skip_button() -> void:
+	if _top_bar == null or _tutorial_skip_btn != null:
+		return
+	_tutorial_skip_btn = Button.new()
+	_tutorial_skip_btn.text = "Skip"
+	_tutorial_skip_btn.custom_minimum_size = Vector2(92.0, 48.0)
+	_tutorial_skip_btn.visible = false
+	_tutorial_skip_btn.pressed.connect(_on_tutorial_skip_pressed)
+	_top_bar.add_child(_tutorial_skip_btn)
+
+
+func _build_bottom_nav_and_hub_tabs() -> void:
+	var ui_parent: Node = _home_view.get_parent()
+	if ui_parent == null or _bottom_nav_bar != null:
+		return
+	_hub_tab_view = ColorRect.new()
+	_hub_tab_view.name = "HubTabView"
+	_hub_tab_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hub_tab_view.visible = false
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hub_tab_view.add_child(center)
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 14)
+	center.add_child(vbox)
+	_hub_tab_title = Label.new()
+	_hub_tab_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hub_tab_title.add_theme_font_size_override("font_size", 32)
+	vbox.add_child(_hub_tab_title)
+	_hub_tab_body = Label.new()
+	_hub_tab_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hub_tab_body.text = "Coming Soon in an upcoming update"
+	_hub_tab_body.add_theme_font_size_override("font_size", 18)
+	vbox.add_child(_hub_tab_body)
+	ui_parent.add_child(_hub_tab_view)
+
+	_bottom_nav_bar = BottomNavBar.new()
+	_bottom_nav_bar.tab_selected.connect(_on_bottom_nav_tab_selected)
+	_bottom_nav_bar.locked_tab_tapped.connect(_on_bottom_nav_locked_tapped)
+	ui_parent.add_child(_bottom_nav_bar)
+
+
+func _on_bottom_nav_tab_selected(tab_idx: int) -> void:
+	AudioManager.play_ui_click()
+	if tab_idx == BottomNavBar.Tab.HOME:
+		if _hub_tab_view != null:
+			_hub_tab_view.visible = false
+		_home_view.show_home(
+			SaveManager.current_level,
+			SaveManager.highest_level_reached,
+			SaveManager.get_shape_clear_count("random")
+		)
+	elif tab_idx == BottomNavBar.Tab.CARDS:
+		_home_view.hide_view()
+		if _hub_tab_view != null and _hub_tab_title != null:
+			_hub_tab_title.text = GameConfig.BOTTOM_TAB_LEFT_TITLE
+			_hub_tab_view.visible = true
+	elif tab_idx == BottomNavBar.Tab.CHALLENGES:
+		_home_view.hide_view()
+		if _hub_tab_view != null and _hub_tab_title != null:
+			_hub_tab_title.text = GameConfig.BOTTOM_TAB_RIGHT_TITLE
+			_hub_tab_view.visible = true
+
+
+func _on_bottom_nav_locked_tapped(_tab_idx: int, _unlock_level: int) -> void:
+	AudioManager.play_ui_click()
+
+
+func _on_theme_changed(_theme_id: String) -> void:
+	_apply_theme()
+
+
 func _apply_theme() -> void:
-	_background.color = GameConfig.BG_COLOR
-	_top_hud_bg.color = Color(GameConfig.BG_COLOR, 0.96)
-	_bottom_hud_bg.color = Color(GameConfig.BG_COLOR, 0.96)
-	_result_popup.color = GameConfig.SCRIM_COLOR
-	_quit_popup.color = GameConfig.SCRIM_COLOR
-	_settings_popup.color = GameConfig.SCRIM_COLOR
-	_levels_popup.color = GameConfig.SCRIM_COLOR
-	_loading_overlay.color = GameConfig.SCRIM_COLOR
+	var palette: Dictionary = ThemePalette.get_palette(SaveManager.app_theme)
+	RenderingServer.set_default_clear_color(palette["bg"] as Color)
+	_background.color = palette["bg"] as Color
+	var bg_col: Color = palette["bg"] as Color
+	_top_hud_bg.color = Color(bg_col.r, bg_col.g, bg_col.b, 0.96)
+	_bottom_hud_bg.color = Color(bg_col.r, bg_col.g, bg_col.b, 0.96)
+	var scrim_col: Color = palette["scrim"] as Color
+	_result_popup.color = scrim_col
+	_quit_popup.color = scrim_col
+	_settings_popup.color = scrim_col
+	_levels_popup.color = scrim_col
+	_loading_overlay.color = scrim_col
 
-	_level_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_status_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_quit_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_settings_title.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_levels_title.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_sound_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_vibration_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_reduced_motion_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
-	_settings_version_label.add_theme_color_override(&"font_color", GameConfig.TEXT_MUTED)
-	_loading_label.add_theme_color_override(&"font_color", GameConfig.TEXT_PRIMARY)
+	var text_col: Color = palette["text_primary"] as Color
+	var muted_col: Color = palette["text_muted"] as Color
+	_level_label.add_theme_color_override(&"font_color", text_col)
+	_status_label.add_theme_color_override(&"font_color", text_col)
+	_quit_label.add_theme_color_override(&"font_color", text_col)
+	_settings_title.add_theme_color_override(&"font_color", text_col)
+	_levels_title.add_theme_color_override(&"font_color", text_col)
+	_sound_label.add_theme_color_override(&"font_color", text_col)
+	_vibration_label.add_theme_color_override(&"font_color", text_col)
+	_reduced_motion_label.add_theme_color_override(&"font_color", text_col)
+	_settings_version_label.add_theme_color_override(&"font_color", muted_col)
+	_loading_label.add_theme_color_override(&"font_color", text_col)
 
-	UIStyles.apply_popup_card(_result_card)
-	UIStyles.apply_popup_card(_quit_card)
-	UIStyles.apply_popup_card(_settings_card)
-	UIStyles.apply_popup_card(_levels_card)
-	UIStyles.apply_popup_card(_loading_card)
-	UIStyles.apply_button_style(_home_button, UIStyles.ButtonVariant.SECONDARY)
-	UIStyles.apply_button_style(_restart_button, UIStyles.ButtonVariant.SECONDARY)
-	UIStyles.apply_button_style(_hint_button, UIStyles.ButtonVariant.SECONDARY)
-	UIStyles.apply_button_style(_reset_view_button, UIStyles.ButtonVariant.SECONDARY)
-	UIStyles.apply_button_style(_action_button, UIStyles.ButtonVariant.PRIMARY)
-	UIStyles.apply_button_style(_quit_cancel_button, UIStyles.ButtonVariant.SECONDARY)
-	UIStyles.apply_button_style(_quit_confirm_button, UIStyles.ButtonVariant.DANGER)
-	UIStyles.apply_button_style(_settings_close_button, UIStyles.ButtonVariant.SECONDARY)
-	UIStyles.apply_button_style(_levels_close_button, UIStyles.ButtonVariant.SECONDARY)
+	UIStyles.apply_popup_card(_result_card, palette)
+	UIStyles.apply_popup_card(_quit_card, palette)
+	UIStyles.apply_popup_card(_settings_card, palette)
+	UIStyles.apply_popup_card(_levels_card, palette)
+	UIStyles.apply_popup_card(_loading_card, palette)
+	UIStyles.apply_button_style(_home_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	UIStyles.apply_button_style(_restart_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	UIStyles.apply_button_style(_hint_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	UIStyles.apply_button_style(_reset_view_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	UIStyles.apply_button_style(_action_button, UIStyles.ButtonVariant.PRIMARY, palette)
+	UIStyles.apply_button_style(_quit_cancel_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	if _tutorial_skip_btn != null:
+		UIStyles.apply_button_style(_tutorial_skip_btn, UIStyles.ButtonVariant.SECONDARY, palette)
+	if _tutorial_overlay != null:
+		_tutorial_overlay.apply_theme(AppColors.of(SaveManager.app_theme))
+	if _bottom_nav_bar != null:
+		_bottom_nav_bar.apply_theme(AppColors.of(SaveManager.app_theme))
+		_bottom_nav_bar.set_reduced_motion(SaveManager.reduced_motion)
+	if _hub_tab_view != null:
+		var c: AppColors = AppColors.of(SaveManager.app_theme)
+		_hub_tab_view.color = c.bg
+		if _hub_tab_title != null:
+			_hub_tab_title.add_theme_color_override(&"font_color", c.text_primary)
+		if _hub_tab_body != null:
+			_hub_tab_body.add_theme_color_override(&"font_color", c.text_secondary)
+	UIStyles.apply_button_style(_quit_confirm_button, UIStyles.ButtonVariant.DANGER, palette)
+	UIStyles.apply_button_style(_settings_close_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	UIStyles.apply_button_style(_levels_close_button, UIStyles.ButtonVariant.SECONDARY, palette)
+	if _theme_black_btn != null and _theme_white_btn != null:
+		var is_black: bool = SaveManager.app_theme == ThemePalette.THEME_BLACK
+		UIStyles.apply_button_style(_theme_black_btn, UIStyles.ButtonVariant.PRIMARY if is_black else UIStyles.ButtonVariant.SECONDARY, palette)
+		UIStyles.apply_button_style(_theme_white_btn, UIStyles.ButtonVariant.PRIMARY if not is_black else UIStyles.ButtonVariant.SECONDARY, palette)
+	if _home_view != null:
+		_home_view.apply_theme(palette)
+	if _infinite_map_view != null:
+		_infinite_map_view.apply_theme(palette)
+	if _story_chamber_view != null:
+		_story_chamber_view.apply_theme(palette)
 	_sync_settings_ui()
 
 
@@ -350,6 +508,12 @@ func _show_home() -> void:
 	_loading_overlay.visible = false
 	_board_view.clear_board()
 	_set_gameplay_chrome_visible(false)
+	if _hub_tab_view != null:
+		_hub_tab_view.visible = false
+	if _bottom_nav_bar != null:
+		_bottom_nav_bar.refresh_unlock_state(SaveManager.highest_level_reached)
+		_bottom_nav_bar.set_active_tab(BottomNavBar.Tab.HOME)
+		_bottom_nav_bar.visible = true
 	_home_view.show_home(
 		SaveManager.current_level,
 		SaveManager.highest_level_reached,
@@ -372,6 +536,10 @@ func _show_infinite_map() -> void:
 	_loading_overlay.visible = false
 	_board_view.clear_board()
 	_set_gameplay_chrome_visible(false)
+	if _bottom_nav_bar != null:
+		_bottom_nav_bar.visible = false
+	if _hub_tab_view != null:
+		_hub_tab_view.visible = false
 	if _infinite_map_view != null:
 		_infinite_map_view.show_map(
 			SaveManager.highest_level_reached,
@@ -441,6 +609,26 @@ func _start_infinite_level(level_number: int) -> void:
 	_active_mode = "infinite"
 	_active_shape_id = ""
 	_current_level = InfiniteProgression.clamp_level(level_number)
+	if _current_level == 1:
+		var l1: LevelData = TutorialScript.build_level_one_level()
+		if not SaveManager.tutorial_completed:
+			_is_tutorial_active = true
+			_tutorial_script.reset()
+		else:
+			_is_tutorial_active = false
+		_load_generated_level(l1)
+		if _is_tutorial_active:
+			if _hearts_view != null:
+				_hearts_view.visible = false
+			if _tutorial_skip_btn != null:
+				_tutorial_skip_btn.visible = true
+			if _bottom_bar != null:
+				_bottom_bar.visible = false
+			if _bottom_hud_bg != null:
+				_bottom_hud_bg.visible = false
+			_sync_tutorial_overlay()
+		return
+	_is_tutorial_active = false
 	var level: LevelData = _level_generator.generate_infinite_level(_current_level)
 	_load_generated_level(level)
 
@@ -614,6 +802,10 @@ func _load_generated_level(level: LevelData) -> void:
 	_hide_quit_popup()
 	_hide_settings_popup()
 	_hide_levels_popup()
+	if _bottom_nav_bar != null:
+		_bottom_nav_bar.visible = false
+	if _hub_tab_view != null:
+		_hub_tab_view.visible = false
 	_set_gameplay_chrome_visible(true)
 
 	if level == null:
@@ -636,13 +828,22 @@ func _load_generated_level(level: LevelData) -> void:
 			_story_chamber_view.size = r.size
 			_story_chamber_view.configure_event(_active_story_event, SaveManager.reduced_motion)
 		_hazard_progress = 0.0
-		_hazard_active = true
-		set_process(true)
+		if not SaveManager.story_intro_seen and _tutorial_overlay != null:
+			_hazard_active = false
+			if _story_chamber_view != null:
+				_story_chamber_view.set_paused(true)
+			_tutorial_overlay.show_story_intro(_top_bar.offset_bottom + 12.0, AppColors.of(SaveManager.app_theme))
+		else:
+			_hazard_active = true
+			set_process(true)
 	else:
 		_board_view.story_chamber_rect = Rect2i()
 		_hazard_active = false
 		if _story_chamber_view != null:
 			_story_chamber_view.hide_chamber()
+		if _active_mode == "random_shapes" and maxi(level.width, level.height) >= 40 and not SaveManager.zoom_tip_seen and _tutorial_overlay != null:
+			_tutorial_overlay.show_zoom_tip(absf(_bottom_bar.offset_top) + 18.0, AppColors.of(SaveManager.app_theme))
+			SaveManager.mark_zoom_tip_seen()
 	_update_hud(false)
 	_set_state(GameState.READY)
 
@@ -652,6 +853,29 @@ func _on_arrow_tapped(arrow_id: int) -> void:
 		return
 	if _board_view.is_arrow_busy(arrow_id):
 		return
+
+	if _is_tutorial_active:
+		var eval: Dictionary = _tutorial_script.evaluate_tap(arrow_id)
+		var action_str: String = str(eval["action"])
+		var feedback: String = str(eval["feedback"])
+		if action_str == "allow_escape":
+			if _board_state.try_remove_arrow(arrow_id):
+				_board_view.clear_hint()
+				_board_view.play_arrow_escape(arrow_id)
+				AudioManager.play_escape()
+				if _tutorial_script.is_complete():
+					_complete_tutorial()
+				else:
+					_sync_tutorial_overlay()
+		elif action_str == "demo_blocked":
+			_board_view.play_arrow_bump(arrow_id)
+			AudioManager.play_blocked()
+			if _tutorial_overlay != null:
+				_tutorial_overlay.update_blocked_feedback(feedback)
+		return
+
+	if _tutorial_overlay != null and _tutorial_overlay.is_story_intro_visible():
+		_tutorial_overlay.dismiss_story_intro()
 
 	_board_view.clear_hint()
 	if _board_state.try_remove_arrow(arrow_id):
@@ -1173,6 +1397,23 @@ func handle_back_request() -> void:
 		_on_asset_store_closed()
 		return
 
+	if _tutorial_overlay != null and _tutorial_overlay.is_story_intro_visible():
+		AudioManager.play_ui_click()
+		_tutorial_overlay.dismiss_story_intro()
+		return
+
+	if _is_tutorial_active:
+		AudioManager.play_ui_click()
+		_exit_tutorial_chrome()
+		_show_infinite_map()
+		return
+
+	if _state == GameState.HOME and _bottom_nav_bar != null and _bottom_nav_bar.get_active_tab() != BottomNavBar.Tab.HOME:
+		AudioManager.play_ui_click()
+		_bottom_nav_bar.set_active_tab(BottomNavBar.Tab.HOME)
+		_on_bottom_nav_tab_selected(BottomNavBar.Tab.HOME)
+		return
+
 	var quit_visible: bool = _quit_popup != null and _quit_popup.visible
 	var settings_visible: bool = _settings_popup != null and _settings_popup.visible
 	var levels_visible: bool = _levels_popup != null and _levels_popup.visible
@@ -1347,3 +1588,70 @@ func _apply_safe_area() -> void:
 func _vibrate_heart_loss() -> void:
 	if SaveManager.haptics_enabled:
 		Input.vibrate_handheld(GameConfig.HAPTIC_BLOCKED_MS)
+
+
+func _sync_tutorial_overlay() -> void:
+	if not _is_tutorial_active or _tutorial_overlay == null:
+		return
+	var target_id: int = _tutorial_script.get_target_arrow_id()
+	var head_screen: Vector2 = _get_arrow_head_screen_pos(target_id)
+	var radius: float = maxf(24.0, _board_view._cell_size * 0.48)
+	_tutorial_overlay.show_tutorial_step(
+		_tutorial_script.step_index,
+		_tutorial_script.get_prompt_text(),
+		head_screen,
+		radius,
+		_top_bar.offset_bottom + 12.0,
+		SaveManager.reduced_motion,
+		AppColors.of(SaveManager.app_theme)
+	)
+
+
+func _get_arrow_head_screen_pos(arrow_id: int) -> Vector2:
+	if arrow_id == -1 or _current_level_data == null:
+		return Vector2.ZERO
+	for data: ArrowData in _current_level_data.arrows:
+		if data.id == arrow_id:
+			var head: Vector2i = data.get_head()
+			var local_pos: Vector2 = Vector2(
+				(float(head.x) + 0.5) * _board_view._cell_size,
+				(float(head.y) + 0.5) * _board_view._cell_size
+			)
+			return _board_view.to_global(local_pos)
+	return Vector2.ZERO
+
+
+func _exit_tutorial_chrome() -> void:
+	_is_tutorial_active = false
+	if _tutorial_overlay != null:
+		_tutorial_overlay.hide_tutorial()
+	if _tutorial_skip_btn != null:
+		_tutorial_skip_btn.visible = false
+	if _hearts_view != null:
+		_hearts_view.visible = true
+	if _bottom_bar != null:
+		_bottom_bar.visible = true
+	if _bottom_hud_bg != null:
+		_bottom_hud_bg.visible = true
+
+
+func _complete_tutorial() -> void:
+	SaveManager.mark_tutorial_completed()
+	_exit_tutorial_chrome()
+	if _board_state.is_cleared():
+		_handle_level_cleared()
+
+
+func _on_tutorial_skip_pressed() -> void:
+	AudioManager.play_ui_click()
+	SaveManager.mark_tutorial_completed()
+	_exit_tutorial_chrome()
+
+
+func _on_story_intro_dismissed() -> void:
+	SaveManager.mark_story_intro_seen()
+	if _active_mode == "story" and _state == GameState.READY:
+		_hazard_active = true
+		if _story_chamber_view != null:
+			_story_chamber_view.set_paused(false)
+		set_process(true)

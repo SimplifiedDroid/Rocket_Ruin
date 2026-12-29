@@ -69,6 +69,9 @@ func _run_all_tests() -> void:
 	_run_test("Story mode: chamber math, chamber-safe gen, SaveManager & Home UI", _test_story_mode)
 	_run_test("Economy: win rewards, SaveManager assets & MonetizationService stub", _test_economy_and_monetization)
 	_run_test("Infinite Mode MAX_LEVEL=200 cap & pagination bounds", _test_infinite_cap_200)
+	_run_test("ThemePalette: All Black / All White contrast & SaveManager persistence", _test_global_themes)
+	_run_test("AppColors: centralized dark/light tokens, contrast & HomeView light fix", _test_app_colors_and_light_contrast)
+	_run_test("TutorialScript: 4x4 micro-board, step machine, SaveManager migration & zero-hex guard", _test_tutorial_and_jit_tips)
 
 	_cleanup_test_save()
 
@@ -2108,7 +2111,7 @@ func _test_level_generator_length_distribution() -> void:
 			if sz == 5 and seed_index == 1:
 				_print_length_distribution("5x5", stats, elapsed_ms)
 
-	for level_number: int in range(1, 26):
+	for level_number: int in range(2, 26):
 		var infinite_a: LevelData = gen_a.generate_infinite_level(level_number)
 		var infinite_b: LevelData = gen_b.generate_infinite_level(level_number)
 		_assert_level_equal(infinite_a, infinite_b, "Infinite level %d deterministic" % level_number)
@@ -2453,7 +2456,7 @@ func _test_goal4_autoload_and_fx_wiring() -> void:
 	var card: StyleBoxFlat = UIStyles.make_popup_card()
 	var panel: StyleBoxFlat = UIStyles.make_panel_surface()
 	_assert_true(card.bg_color.is_equal_approx(GameConfig.SURFACE_PANEL), "UIStyles.make_popup_card uses SURFACE_PANEL")
-	_assert_true(panel.bg_color.is_equal_approx(GameConfig.SURFACE_PANEL), "UIStyles.make_panel_surface uses SURFACE_PANEL")
+	_assert_true(panel.bg_color.is_equal_approx(ThemePalette.get_palette("black")["surface"] as Color), "UIStyles.make_panel_surface uses ThemePalette surface")
 
 	root.remove_child(hearts)
 	hearts.free()
@@ -2534,7 +2537,7 @@ func _assert_eq_string_or_val(actual: String, expected: String, message: String)
 
 func _test_infinite_progression_and_save_migration() -> void:
 	var expected_tiers: Array[Array] = [
-		[1, 5],
+		[1, 4],
 		[3, 5],
 		[4, 6],
 		[9, 7],
@@ -3329,3 +3332,259 @@ func _test_infinite_cap_200() -> void:
 	_assert_eq_bool(map_view.get_loaded_level_bounds_for_test() == Vector2i(151, 200), true, "highest=201 opens on final page 151..200")
 	root.remove_child(map_view)
 	map_view.free()
+
+
+func _test_global_themes() -> void:
+	_assert_eq_bool(ThemePalette.get_palette("black")["bg"] == Color("#000000"), true, "black theme bg is #000000")
+	_assert_eq_bool(ThemePalette.get_palette("white")["bg"] == Color("#FFFFFF"), true, "white theme bg is #FFFFFF")
+	_assert_eq_string_or_val(ThemePalette.sanitize_theme_id("invalid"), "black", "invalid theme falls back to black")
+
+	for tid: String in ["black", "white"]:
+		var p: Dictionary = ThemePalette.get_palette(tid)
+		var bg: Color = p["bg"] as Color
+		var board_bg: Color = p["board_bg"] as Color
+		_assert_true(ThemePalette.contrast_ratio(p["text_primary"] as Color, bg) >= 15.0, "%s text_primary contrast >= 15" % tid)
+		_assert_true(ThemePalette.contrast_ratio(p["cta_text"] as Color, p["cta_bg"] as Color) >= 15.0, "%s cta contrast >= 15" % tid)
+		_assert_true(ThemePalette.contrast_ratio(p["mono_arrow"] as Color, board_bg) >= 15.0, "%s mono_arrow contrast >= 15" % tid)
+		var tier_cols: Array = p["infinite_tier_colors"] as Array
+		for col_v: Variant in tier_cols:
+			var col: Color = col_v as Color
+			_assert_true(ThemePalette.contrast_ratio(col, board_bg) >= 3.5, "%s tier color contrast >= 3.5" % tid)
+
+	_cleanup_test_save()
+	var legacy: ConfigFile = ConfigFile.new()
+	legacy.set_value("progress", "current_level", 1)
+	legacy.save(TEST_SAVE_PATH)
+	var mgr: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	mgr.load_save()
+	_assert_eq_string_or_val(mgr.app_theme, "black", "legacy save defaults app_theme=black")
+	var emitted: Array[String] = []
+	mgr.theme_changed.connect(func(t: String) -> void: emitted.append(t))
+	mgr.set_app_theme("white")
+	_assert_eq_int(emitted.size(), 1, "theme_changed emitted once")
+	_assert_eq_string_or_val(emitted[0], "white", "theme_changed emits 'white'")
+	mgr.free()
+
+	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	reloaded.load_save()
+	_assert_eq_string_or_val(reloaded.app_theme, "white", "app_theme=white persists across reload")
+	reloaded.free()
+	_cleanup_test_save()
+
+	# Verify zero hardcoded old navy hex strings remain in src/features/
+	var feat_files: Array[String] = []
+	_collect_gd_files("res://src/features", feat_files)
+	for path: String in feat_files:
+		var src: String = FileAccess.get_file_as_string(path)
+		_assert_eq_bool(src.contains("0D192B"), false, "%s has no hardcoded #0D192B" % path)
+		_assert_eq_bool(src.contains("16243A"), false, "%s has no hardcoded #16243A" % path)
+
+	var gc_src: String = FileAccess.get_file_as_string("res://src/features/game/game_controller.gd")
+	_assert_true(gc_src.contains("_build_theme_toggle_row()"), "Settings modal builds Theme toggle row")
+	_assert_true(gc_src.contains("SaveManager.set_app_theme(ThemePalette.THEME_BLACK)"), "Black button sets THEME_BLACK")
+	_assert_true(gc_src.contains("SaveManager.set_app_theme(ThemePalette.THEME_WHITE)"), "White button sets THEME_WHITE")
+
+
+func _test_app_colors_and_light_contrast() -> void:
+	var dark_c: AppColors = AppColors.dark()
+	var light_c: AppColors = AppColors.light()
+	_assert_true(dark_c == AppColors.of("black"), "AppColors.of('black') returns cached dark instance")
+	_assert_true(light_c == AppColors.of("white"), "AppColors.of('white') returns cached light instance")
+	_assert_eq_string_or_val(AppColors.sanitize_theme_id("INVALID"), AppColors.THEME_BLACK, "sanitize_theme_id falls back to black")
+	_assert_eq_bool(dark_c.is_dark, true, "dark().is_dark is true")
+	_assert_eq_bool(light_c.is_dark, false, "light().is_dark is false")
+
+	for pair: Array in [[dark_c, "dark"], [light_c, "light"]]:
+		var c: AppColors = pair[0] as AppColors
+		var label: String = pair[1] as String
+		_assert_true(AppColors.contrast_ratio(c.text_primary, c.bg) >= 15.0, "%s text_primary/bg >= 15" % label)
+		_assert_true(AppColors.contrast_ratio(c.on_accent, c.accent) >= 15.0, "%s on_accent/accent >= 15" % label)
+		_assert_true(AppColors.contrast_ratio(c.secondary_btn_text, c.secondary_btn_bg) >= 15.0, "%s secondary_btn_text/bg >= 15" % label)
+		_assert_true(AppColors.contrast_ratio(c.mono_arrow, c.board_bg) >= 15.0, "%s mono_arrow/board_bg >= 15" % label)
+		for idx: int in range(c.infinite_tier_colors.size()):
+			var col: Color = c.infinite_tier_colors[idx]
+			_assert_true(AppColors.contrast_ratio(col, c.board_bg) >= 4.5, "%s tier[%d] contrast >= 4.5" % [label, idx])
+
+	# Verify HomeView & GearIcon source wire AppColors and apply_colors cleanly
+	var gear_src: String = FileAccess.get_file_as_string("res://src/features/home/gear_icon.gd")
+	_assert_true(gear_src.contains("func apply_colors("), "GearIcon exposes apply_colors()")
+	var home_src: String = FileAccess.get_file_as_string("res://src/features/home/home_view.gd")
+	_assert_true(home_src.contains("AppColors.of("), "HomeView uses AppColors.of()")
+	_assert_true(home_src.contains("_gear_icon.apply_colors("), "HomeView updates GearIcon colors in apply_theme()")
+	_assert_true(home_src.contains("_home_title_label"), "HomeView tracks _home_title_label for theme recolor")
+	_assert_true(home_src.contains("_shapes_title_label"), "HomeView tracks _shapes_title_label for theme recolor")
+	_assert_true(home_src.contains("_story_title_label"), "HomeView tracks _story_title_label for theme recolor")
+
+
+func _test_tutorial_and_jit_tips() -> void:
+	# 1. Pure 4x4 tutorial board integrity & solvability in scripted order [1, 3, 2, 4]
+	var level: LevelData = TutorialScript.build_tutorial_level()
+	_assert_eq_int(level.width, 4, "tutorial width == 4")
+	_assert_eq_int(level.height, 4, "tutorial height == 4")
+	_assert_eq_int(level.arrows.size(), 4, "tutorial has 4 arrows")
+
+	var occupied: Dictionary = {}
+	for arrow: ArrowData in level.arrows:
+		_assert_true(arrow.cells.size() >= 2, "arrow %d has >= 2 cells" % arrow.id)
+		for i: int in range(arrow.cells.size()):
+			var cell: Vector2i = arrow.cells[i]
+			_assert_true(cell.x >= 0 and cell.x < 4 and cell.y >= 0 and cell.y < 4, "arrow %d cell in bounds" % arrow.id)
+			var key: String = "%d,%d" % [cell.x, cell.y]
+			_assert_eq_bool(occupied.has(key), false, "no overlapping cells at %s" % key)
+			occupied[key] = arrow.id
+			if i > 0:
+				var delta: Vector2i = cell - arrow.cells[i - 1]
+				_assert_eq_int(absi(delta.x) + absi(delta.y), 1, "arrow %d step orthogonal" % arrow.id)
+
+	var board: BoardState = TutorialScript.build_tutorial_board()
+	var script_sm: TutorialScript = TutorialScript.new()
+
+	# Step 0: accepts 1, ignores 2/3/4
+	_assert_eq_int(script_sm.get_target_arrow_id(), 1, "step 0 target is 1")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(2)["action"]), "ignore", "step 0 ignores 2")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(3)["action"]), "ignore", "step 0 ignores 3")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(4)["action"]), "ignore", "step 0 ignores 4")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(1)["action"]), "allow_escape", "step 0 allows 1")
+	_assert_eq_bool(board.try_remove_arrow(1), true, "board removes arrow 1")
+
+	# Step 1: demo_blocked for 2 without advancing, allow_escape for 3
+	_assert_eq_int(script_sm.get_target_arrow_id(), 3, "step 1 target is 3")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(2)["action"]), "demo_blocked", "step 1 demo_blocked on 2")
+	_assert_eq_int(script_sm.step_index, 1, "demo_blocked does not advance step")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(3)["action"]), "allow_escape", "step 1 allows 3")
+	_assert_eq_bool(board.try_remove_arrow(3), true, "board removes arrow 3")
+
+	# Step 2: accepts 2
+	_assert_eq_int(script_sm.get_target_arrow_id(), 2, "step 2 target is 2")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(2)["action"]), "allow_escape", "step 2 allows 2")
+	_assert_eq_bool(board.try_remove_arrow(2), true, "board removes arrow 2")
+
+	# Step 3: accepts 4 and completes
+	_assert_eq_int(script_sm.get_target_arrow_id(), 4, "step 3 target is 4")
+	_assert_eq_string_or_val(str(script_sm.evaluate_tap(4)["action"]), "allow_escape", "step 3 allows 4")
+	_assert_eq_bool(board.try_remove_arrow(4), true, "board removes arrow 4")
+	_assert_eq_bool(board.is_cleared(), true, "tutorial board cleared after [1,3,2,4]")
+	_assert_eq_bool(script_sm.is_complete(), true, "tutorial script is_complete() == true")
+
+	# 2. SaveManager onboarding defaults, returning-player migration & persistence
+	_cleanup_test_save()
+	var fresh: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	fresh.load_save()
+	_assert_eq_bool(fresh.tutorial_completed, false, "fresh save defaults tutorial_completed=false")
+	_assert_eq_bool(fresh.story_intro_seen, false, "fresh save defaults story_intro_seen=false")
+	_assert_eq_bool(fresh.zoom_tip_seen, false, "fresh save defaults zoom_tip_seen=false")
+	fresh.mark_tutorial_completed()
+	fresh.mark_story_intro_seen()
+	fresh.mark_zoom_tip_seen()
+	fresh.free()
+
+	var reloaded: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	reloaded.load_save()
+	_assert_eq_bool(reloaded.tutorial_completed, true, "tutorial_completed persists")
+	_assert_eq_bool(reloaded.story_intro_seen, true, "story_intro_seen persists")
+	_assert_eq_bool(reloaded.zoom_tip_seen, true, "zoom_tip_seen persists")
+	reloaded.free()
+	_cleanup_test_save()
+
+	var legacy: ConfigFile = ConfigFile.new()
+	legacy.set_value("progress", "highest_level_reached", 5)
+	legacy.save(TEST_SAVE_PATH)
+	var migrated: SaveManagerScript = SaveManagerScript.new(TEST_SAVE_PATH)
+	migrated.load_save()
+	_assert_eq_bool(migrated.tutorial_completed, true, "legacy save with highest_level_reached=5 migrates tutorial_completed=true")
+	migrated.free()
+	_cleanup_test_save()
+
+	# 3. Zero hardcoded hex color literals in src/features/tutorial/tutorial_overlay.gd
+	var overlay_src: String = FileAccess.get_file_as_string("res://src/features/tutorial/tutorial_overlay.gd")
+	_assert_eq_bool(overlay_src.contains("Color(\"#"), false, "TutorialOverlay has zero Color(\"# hex literals")
+	_assert_eq_bool(overlay_src.contains("Color(0x"), false, "TutorialOverlay has zero Color(0x hex literals")
+
+	# 4. Single NOTIFICATION_WM_GO_BACK_REQUEST handler across src/
+	var src_files: Array[String] = []
+	_collect_gd_files("res://src", src_files)
+	var back_count: int = 0
+	for path: String in src_files:
+		if FileAccess.get_file_as_string(path).contains("NOTIFICATION_WM_GO_BACK_REQUEST"):
+			back_count += 1
+	_assert_eq_int(back_count, 1, "NOTIFICATION_WM_GO_BACK_REQUEST handled in exactly 1 script")
+
+	# 5. GameController Level 1 unification & BottomNavBar checks
+	var gc_src: String = FileAccess.get_file_as_string("res://src/features/game/game_controller.gd")
+	_assert_true(gc_src.contains("TutorialScript.build_level_one_level()"), "Infinite Level 1 loads TutorialScript 4x4 board")
+	_assert_eq_bool(gc_src.contains("Replay Tutorial"), false, "Replay Tutorial button removed from Settings")
+	_assert_true(gc_src.contains("SaveManager.mark_tutorial_completed()"), "GameController persists tutorial completion")
+	_assert_true(gc_src.contains("BottomNavBar.new()"), "GameController creates BottomNavBar")
+
+	# 6. InfiniteProgression Level 1 == 4x4 & BottomNavBar unlock thresholds
+	var spec1: Dictionary = InfiniteProgression.get_level_spec(1)
+	_assert_eq_int(int(spec1["width"]), 4, "InfiniteProgression level 1 width == 4")
+	_assert_eq_int(int(spec1["height"]), 4, "InfiniteProgression level 1 height == 4")
+	_assert_eq_bool(GameConfig.is_challenges_unlocked(29), false, "Challenges locked at Lv 29")
+	_assert_eq_bool(GameConfig.is_challenges_unlocked(30), true, "Challenges unlocked at Lv 30")
+	_assert_eq_bool(GameConfig.is_cards_unlocked(49), false, "Cards locked at Lv 49")
+	_assert_eq_bool(GameConfig.is_cards_unlocked(50), true, "Cards unlocked at Lv 50")
+
+	var nav_src: String = FileAccess.get_file_as_string("res://src/features/ui/bottom_nav_bar.gd")
+	_assert_eq_bool(nav_src.contains("Color(\"#"), false, "BottomNavBar has zero Color(\"# hex literals")
+	_assert_eq_bool(nav_src.contains("Color(0x"), false, "BottomNavBar has zero Color(0x hex literals")
+
+	var nav: BottomNavBar = BottomNavBar.new()
+	root.add_child(nav)
+	nav.refresh_unlock_state(1)
+	nav.set_active_tab(BottomNavBar.Tab.HOME)
+	_assert_eq_int(nav.get_active_tab(), BottomNavBar.Tab.HOME, "BottomNavBar defaults to HOME")
+	nav._on_tab_pressed(BottomNavBar.Tab.CARDS)
+	_assert_eq_int(nav.get_active_tab(), BottomNavBar.Tab.HOME, "Locked Cards tap keeps HOME active")
+	_assert_eq_bool(nav.is_lock_toast_visible(), true, "Locked Cards tap shows toast")
+	nav._on_tab_pressed(BottomNavBar.Tab.CHALLENGES)
+	_assert_eq_int(nav.get_active_tab(), BottomNavBar.Tab.HOME, "Locked Challenges tap keeps HOME active")
+	nav.refresh_unlock_state(30)
+	nav._on_tab_pressed(BottomNavBar.Tab.CHALLENGES)
+	_assert_eq_int(nav.get_active_tab(), BottomNavBar.Tab.CHALLENGES, "Challenges unlocks at Lv 30")
+	nav._on_tab_pressed(BottomNavBar.Tab.CARDS)
+	_assert_eq_int(nav.get_active_tab(), BottomNavBar.Tab.CHALLENGES, "Cards still locked at Lv 30")
+	nav.refresh_unlock_state(50)
+	nav._on_tab_pressed(BottomNavBar.Tab.CARDS)
+	_assert_eq_int(nav.get_active_tab(), BottomNavBar.Tab.CARDS, "Cards unlocks at Lv 50")
+	root.remove_child(nav)
+	nav.free()
+
+	# 7. 1080x2400 full-width BottomNavBar layout geometry check
+	var host: Control = Control.new()
+	host.size = Vector2(1080.0, 2400.0)
+	root.add_child(host)
+	var geo_nav: BottomNavBar = BottomNavBar.new()
+	host.add_child(geo_nav)
+	geo_nav.refresh_unlock_state(1)
+	geo_nav._bar_panel.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	var geo_hbox: HBoxContainer = geo_nav._bar_panel.get_child(0) as HBoxContainer
+	if geo_hbox != null:
+		geo_hbox.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	_assert_eq_bool(geo_nav.anchor_left == 0.0 and geo_nav.anchor_right == 1.0, true, "BottomNavBar spans full horizontal anchors")
+	_assert_true(geo_nav.size.x >= 1040.0, "BottomNavBar floating dock width >= 1040px in 1080x2400 host")
+	_assert_true(geo_nav.size.y >= 74.0, "BottomNavBar height >= 74px")
+	for btn: Button in geo_nav._tab_buttons:
+		_assert_eq_bool((btn.size_flags_horizontal & Control.SIZE_EXPAND_FILL) == Control.SIZE_EXPAND_FILL, true, "BottomNavBar tab uses SIZE_EXPAND_FILL")
+		_assert_true(btn.size.x >= 320.0, "BottomNavBar tab width >= 320px (~1/3)")
+	root.remove_child(host)
+	host.free()
+
+	# 8. Cozy Storybook AppColors contrast & zero-hex guard
+	for pair: Array in [[AppColors.dark(), "dark"], [AppColors.light(), "light"]]:
+		var ac: AppColors = pair[0] as AppColors
+		var lbl: String = pair[1] as String
+		_assert_true(AppColors.contrast_ratio(ac.hero_btn_text, ac.hero_btn_fill) >= 4.5, "%s hero_btn contrast >= 4.5" % lbl)
+		_assert_true(AppColors.contrast_ratio(ac.arcade_btn_text, ac.arcade_btn_fill) >= 4.5, "%s arcade_btn contrast >= 4.5" % lbl)
+		_assert_true(AppColors.contrast_ratio(ac.story_btn_text, ac.story_btn_fill) >= 4.5, "%s story_btn contrast >= 4.5" % lbl)
+		_assert_true(AppColors.contrast_ratio(ac.cozy_pill_text, ac.cozy_pill_bg) >= 4.5, "%s cozy_pill contrast >= 4.5" % lbl)
+		_assert_true(AppColors.contrast_ratio(ac.emblem_title_top, ac.emblem_stone_fill) >= 4.5, "%s emblem_title_top contrast >= 4.5" % lbl)
+		_assert_true(AppColors.contrast_ratio(ac.emblem_tagline_text, ac.emblem_tagline_bg) >= 4.5, "%s emblem_tagline contrast >= 4.5" % lbl)
+	for path: String in [
+		"res://src/features/ui/arcade_mode_button.gd",
+		"res://src/features/ui/home_hero_emblem.gd",
+		"res://src/features/ui/home_backdrop.gd",
+	]:
+		var src: String = FileAccess.get_file_as_string(path)
+		_assert_eq_bool(src.contains("Color(\"#"), false, "%s has zero Color(\"# hex literals" % path)
+		_assert_eq_bool(src.contains("Color(0x"), false, "%s has zero Color(0x hex literals" % path)

@@ -8,6 +8,7 @@ var _relief_flash: float = 0.0
 var _won: bool = false
 var _paused: bool = false
 var _reduced_motion: bool = false
+var _palette: Dictionary = ThemePalette.get_palette(ThemePalette.THEME_BLACK)
 
 var _scratch_wave: PackedVector2Array = PackedVector2Array()
 var _scratch_cat_ears: PackedVector2Array = PackedVector2Array()
@@ -57,6 +58,11 @@ func set_paused(paused: bool) -> void:
 	set_process(visible and not _paused and not _won and not _reduced_motion)
 
 
+func apply_theme(palette: Dictionary) -> void:
+	_palette = palette
+	queue_redraw()
+
+
 func hide_chamber() -> void:
 	visible = false
 	set_process(false)
@@ -84,9 +90,9 @@ func _draw() -> void:
 		_:
 			_draw_flood_rescue()
 
-	var border_col: Color = Color("#76BA8E") if _won else Color("#1A202C")
+	var border_col: Color = (_palette["cleared_accent"] as Color) if _won else (_palette["border_strong"] as Color)
 	if _relief_flash > 0.05 and not _won:
-		border_col = border_col.lerp(Color("#42DFFF"), _relief_flash * 0.7)
+		border_col = border_col.lerp(_palette["hint"] as Color, _relief_flash * 0.7)
 	draw_rect(Rect2(Vector2.ZERO, size), border_col, false, 3.0)
 
 
@@ -152,7 +158,7 @@ func _draw_core_meltdown() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#111827"), true)
 	var center: Vector2 = size * 0.5
 	var max_r: float = minf(size.x, size.y) * 0.34
-	var core_col: Color = Color("#42DFFF") if _won else Color("#DEC06E").lerp(Color("#F97316"), clampf(_hazard_progress * 1.5, 0.0, 1.0))
+	var core_col: Color = (_palette["hint"] as Color) if _won else Color("#DEC06E").lerp(Color("#F97316"), clampf(_hazard_progress * 1.5, 0.0, 1.0))
 	if not _won and _hazard_progress > 0.6:
 		core_col = core_col.lerp(Color("#DC2626"), clampf((_hazard_progress - 0.6) / 0.4, 0.0, 1.0))
 
@@ -174,7 +180,7 @@ func _draw_core_meltdown() -> void:
 func _draw_airlock_seal() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#0F172A"), true)
 	var center: Vector2 = size * 0.5
-	var accent: Color = Color("#76BA8E") if _won else Color("#42DFFF")
+	var accent: Color = (_palette["cleared_accent"] as Color) if _won else (_palette["hint"] as Color)
 	# Astronaut helmet pod
 	draw_circle(center + Vector2(0.0, -6.0), minf(size.x, size.y) * 0.24, Color("#E2E8F0"))
 	draw_circle(center + Vector2(0.0, -6.0), minf(size.x, size.y) * 0.16, Color("#0F172A"))

@@ -257,6 +257,8 @@ func _roll_border_target_length(
 func generate_infinite_level(level_number: int) -> LevelData:
 	var spec: Dictionary = InfiniteProgression.get_level_spec(level_number)
 	var safe_level: int = int(spec["level_number"])
+	if safe_level == 1:
+		return TutorialScript.build_level_one_level()
 	var width: int = int(spec["width"])
 	var height: int = int(spec["height"])
 

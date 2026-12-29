@@ -18,11 +18,21 @@ var _shapes_page: Control = null
 var _grids_page: Control = null
 
 var _settings_btn: Button = null
+var _gear_icon: GearIcon = null
+var _home_backdrop: HomeBackdrop = null
+var _hero_emblem: HomeHeroEmblem = null
+var _asset_pill_panel: PanelContainer = null
+var _asset_pill_label: Label = null
+var _home_title_label: Label = null
+var _home_tagline_label: Label = null
 var _infinite_btn: Button = null
+var _infinite_title_label: Label = null
 var _infinite_sub_label: Label = null
 var _shapes_btn: Button = null
+var _shapes_title_label: Label = null
 var _shapes_sub_label: Label = null
 var _story_btn: Button = null
+var _story_title_label: Label = null
 var _grids_btn: Button = null
 var _picker_back_btn: Button = null
 var _shape_grid: GridContainer = null
@@ -68,12 +78,19 @@ func apply_safe_insets(insets: Vector4) -> void:
 
 func show_home(infinite_level: int, highest_level_reached: int = -1, random_cleared_count: int = 0) -> void:
 	visible = true
+	if _home_backdrop != null:
+		_home_backdrop.set_active(true)
 	if _home_page != null:
 		_home_page.visible = true
 	if _shapes_page != null:
 		_shapes_page.visible = false
 	if _grids_page != null:
 		_grids_page.visible = false
+	if _asset_pill_label != null:
+		_asset_pill_label.text = "H %d · R %d" % [
+			EconomyConfig.STARTING_HINTS,
+			EconomyConfig.STARTING_RETRIES,
+		]
 	if _infinite_sub_label != null:
 		var safe_cur: int = maxi(1, infinite_level)
 		var safe_best: int = maxi(safe_cur, highest_level_reached)
@@ -126,8 +143,70 @@ func show_grids_picker(grid_cleared_counts: Dictionary[String, int] = {}) -> voi
 			badge_lbl.visible = false
 
 
+func apply_theme(palette: Dictionary) -> void:
+	var c: AppColors = AppColors.of(str(palette.get("id", AppColors.THEME_BLACK)))
+	if _home_backdrop != null:
+		_home_backdrop.apply_colors(c)
+	if _hero_emblem != null:
+		_hero_emblem.apply_colors(c)
+	if _asset_pill_panel != null:
+		var pill_sb: StyleBoxFlat = StyleBoxFlat.new()
+		pill_sb.bg_color = c.cozy_pill_bg
+		pill_sb.border_color = c.cozy_pill_lip
+		pill_sb.border_width_left = 1
+		pill_sb.border_width_top = 1
+		pill_sb.border_width_right = 1
+		pill_sb.border_width_bottom = 3
+		pill_sb.set_corner_radius_all(20)
+		pill_sb.content_margin_left = 14.0
+		pill_sb.content_margin_right = 14.0
+		pill_sb.content_margin_top = 8.0
+		pill_sb.content_margin_bottom = 8.0
+		_asset_pill_panel.add_theme_stylebox_override(&"panel", pill_sb)
+	if _asset_pill_label != null:
+		_asset_pill_label.add_theme_color_override(&"font_color", c.cozy_pill_text)
+	if _home_title_label != null:
+		_home_title_label.add_theme_color_override(&"font_color", c.text_primary)
+	if _home_tagline_label != null:
+		_home_tagline_label.add_theme_color_override(&"font_color", c.text_secondary)
+	if _infinite_btn is ArcadeModeButton:
+		(_infinite_btn as ArcadeModeButton).apply_colors(c)
+	elif _infinite_btn != null:
+		UIStyles.apply_button_style(_infinite_btn, UIStyles.ButtonVariant.PRIMARY, palette)
+	if _infinite_title_label != null:
+		_infinite_title_label.add_theme_color_override(&"font_color", c.hero_btn_text if _infinite_btn is ArcadeModeButton else c.on_accent)
+	if _shapes_btn is ArcadeModeButton:
+		(_shapes_btn as ArcadeModeButton).apply_colors(c)
+	elif _shapes_btn != null:
+		UIStyles.apply_button_style(_shapes_btn, UIStyles.ButtonVariant.SECONDARY, palette)
+	if _shapes_title_label != null:
+		_shapes_title_label.add_theme_color_override(&"font_color", c.arcade_btn_text if _shapes_btn is ArcadeModeButton else c.secondary_btn_text)
+	if _story_btn is ArcadeModeButton:
+		(_story_btn as ArcadeModeButton).apply_colors(c)
+	elif _story_btn != null:
+		UIStyles.apply_button_style(_story_btn, UIStyles.ButtonVariant.SECONDARY, palette)
+	if _story_title_label != null:
+		_story_title_label.add_theme_color_override(&"font_color", c.story_btn_text if _story_btn is ArcadeModeButton else c.secondary_btn_text)
+	if _settings_btn != null:
+		var set_sb: StyleBoxFlat = StyleBoxFlat.new()
+		set_sb.bg_color = c.cozy_pill_bg
+		set_sb.border_color = c.cozy_pill_lip
+		set_sb.border_width_left = 2
+		set_sb.border_width_top = 2
+		set_sb.border_width_right = 2
+		set_sb.border_width_bottom = 4
+		set_sb.set_corner_radius_all(20)
+		_settings_btn.add_theme_stylebox_override(&"normal", set_sb)
+		_settings_btn.add_theme_stylebox_override(&"hover", set_sb)
+		_settings_btn.add_theme_stylebox_override(&"pressed", set_sb)
+	if _gear_icon != null:
+		_gear_icon.apply_colors(c.cozy_pill_text, c.cozy_pill_bg)
+
+
 func hide_view() -> void:
 	visible = false
+	if _home_backdrop != null:
+		_home_backdrop.set_active(false)
 
 
 func get_shape_card_count() -> int:
@@ -198,21 +277,34 @@ func _build_home_page() -> void:
 	top_actions.mouse_filter = Control.MOUSE_FILTER_PASS
 	_home_page.add_child(top_actions)
 
+	_home_backdrop = HomeBackdrop.new()
+	add_child(_home_backdrop)
+	move_child(_home_backdrop, 0)
+
+	_asset_pill_panel = PanelContainer.new()
+	_asset_pill_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_asset_pill_label = Label.new()
+	_asset_pill_label.text = "H 5 · R 5"
+	_asset_pill_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_asset_pill_label.add_theme_font_size_override("font_size", 16)
+	_asset_pill_panel.add_child(_asset_pill_label)
+	top_actions.add_child(_asset_pill_panel)
+
 	var left_spacer: Control = Control.new()
 	left_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_actions.add_child(left_spacer)
 
 	_settings_btn = Button.new()
-	_settings_btn.custom_minimum_size = Vector2(56.0, 56.0)
+	_settings_btn.custom_minimum_size = Vector2(52.0, 52.0)
 	_settings_btn.tooltip_text = GameConfig.TEXT_SETTINGS_TITLE
 	UIStyles.apply_button_style(_settings_btn, UIStyles.ButtonVariant.SECONDARY)
 	_settings_btn.pressed.connect(_on_settings_pressed)
 	top_actions.add_child(_settings_btn)
 
-	var gear_icon: GearIcon = GearIcon.new()
-	gear_icon.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_settings_btn.add_child(gear_icon)
+	_gear_icon = GearIcon.new()
+	_gear_icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_settings_btn.add_child(_gear_icon)
 
 	var center: CenterContainer = CenterContainer.new()
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -221,56 +313,44 @@ func _build_home_page() -> void:
 	_home_page.add_child(center)
 
 	var column: VBoxContainer = VBoxContainer.new()
-	column.custom_minimum_size = Vector2(440.0, 0.0)
-	column.add_theme_constant_override("separation", 18)
+	column.custom_minimum_size = Vector2(400.0, 0.0)
+	column.add_theme_constant_override("separation", 16)
 	center.add_child(column)
 
-	var title_box: VBoxContainer = VBoxContainer.new()
-	title_box.add_theme_constant_override("separation", 8)
-	column.add_child(title_box)
-
-	var title_label: Label = Label.new()
-	title_label.text = GameConfig.TEXT_HOME_TITLE
-	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_label.add_theme_font_size_override("font_size", 46)
-	title_label.add_theme_color_override("font_color", GameConfig.TEXT_PRIMARY)
-	title_box.add_child(title_label)
-
-	var tagline_label: Label = Label.new()
-	tagline_label.text = GameConfig.TEXT_HOME_TAGLINE
-	tagline_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tagline_label.add_theme_font_size_override("font_size", 19)
-	tagline_label.add_theme_color_override("font_color", GameConfig.TEXT_MUTED)
-	title_box.add_child(tagline_label)
+	_hero_emblem = HomeHeroEmblem.new()
+	_hero_emblem.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(_hero_emblem)
 
 	var spacer: Control = Control.new()
-	spacer.custom_minimum_size = Vector2(0.0, 10.0)
+	spacer.custom_minimum_size = Vector2(0.0, 6.0)
 	column.add_child(spacer)
 
-	_infinite_btn = _create_mode_card(
-		GameConfig.TEXT_MODE_INFINITE,
-		GameConfig.TEXT_MODE_INFINITE_PROGRESS_FMT % [1, 1],
-		UIStyles.ButtonVariant.PRIMARY
-	)
-	_infinite_btn.custom_minimum_size = Vector2(440.0, 114.0)
-	_infinite_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_infinite_btn.pressed.connect(_on_infinite_pressed)
+	var inf_btn: ArcadeModeButton = ArcadeModeButton.new()
+	inf_btn.is_hero = true
+	inf_btn.icon_kind = ArcadeModeButton.IconKind.PLAY
+	inf_btn.set_title_text(GameConfig.TEXT_MODE_INFINITE)
+	inf_btn.pressed.connect(_on_infinite_pressed)
+	_infinite_btn = inf_btn
+	_infinite_title_label = inf_btn.get_title_label()
 	column.add_child(_infinite_btn)
 
-	_shapes_btn = _create_mode_card(
-		GameConfig.TEXT_RANDOM_SHAPES,
-		GameConfig.TEXT_RANDOM_SHAPES_SUB,
-		UIStyles.ButtonVariant.SECONDARY
-	)
-	_shapes_btn.pressed.connect(_on_shapes_pressed)
+	var shp_btn: ArcadeModeButton = ArcadeModeButton.new()
+	shp_btn.is_hero = false
+	shp_btn.icon_kind = ArcadeModeButton.IconKind.SHAPES
+	shp_btn.set_title_text(GameConfig.TEXT_RANDOM_SHAPES)
+	shp_btn.pressed.connect(_on_shapes_pressed)
+	_shapes_btn = shp_btn
+	_shapes_title_label = shp_btn.get_title_label()
 	column.add_child(_shapes_btn)
 
-	_story_btn = _create_mode_card(
-		GameConfig.TEXT_MODE_STORY,
-		"",
-		UIStyles.ButtonVariant.SECONDARY
-	)
-	_story_btn.pressed.connect(func() -> void: story_selected.emit())
+	var sty_btn: ArcadeModeButton = ArcadeModeButton.new()
+	sty_btn.is_hero = false
+	sty_btn.is_story = true
+	sty_btn.icon_kind = ArcadeModeButton.IconKind.STORY
+	sty_btn.set_title_text(GameConfig.TEXT_MODE_STORY)
+	sty_btn.pressed.connect(func() -> void: story_selected.emit())
+	_story_btn = sty_btn
+	_story_title_label = sty_btn.get_title_label()
 	column.add_child(_story_btn)
 
 	_grids_btn = _create_mode_card(
@@ -330,9 +410,13 @@ func _create_mode_card(
 	vbox.add_child(sub_lbl)
 
 	if variant == UIStyles.ButtonVariant.PRIMARY:
+		_infinite_title_label = title_lbl
 		_infinite_sub_label = sub_lbl
 	elif title_text == GameConfig.TEXT_RANDOM_SHAPES:
+		_shapes_title_label = title_lbl
 		_shapes_sub_label = sub_lbl
+	elif title_text == GameConfig.TEXT_MODE_STORY:
+		_story_title_label = title_lbl
 
 	return btn
 
